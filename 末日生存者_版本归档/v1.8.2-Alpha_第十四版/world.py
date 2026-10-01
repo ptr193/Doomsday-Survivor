@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 
+import math
 import random
 import logging
 from dataclasses import dataclass
@@ -26,11 +27,17 @@ class Location:
             self.structures = []
 
 class GameWorld:
+    EXPLORE_DISTANCE = 40.0
+    INTERACT_RADIUS = 80.0
+    SNAP_RADIUS = 50.0
+
     def __init__(self, game):
         self.game = game
         self.locations = {}
         self.current_location_id = "loc_0_0"
         self.initialized = False
+        self.routes = []
+        self.active_route_id = None
 
     def generate_world(self, locations_data):
         """使用地形生成器生成世界"""
@@ -260,6 +267,8 @@ class GameWorld:
             self.current_location_id = save_data.get('current_location_id', 'starting_area')
             if self.current_location_id not in self.locations and self.locations:
                 self.current_location_id = next(iter(self.locations))
+            self.routes = list(save_data.get('routes') or [])
+            self.active_route_id = save_data.get('active_route_id')
             self.initialized = True
             logging.info("世界数据加载完成")
         except Exception as e:
@@ -285,7 +294,9 @@ class GameWorld:
             }
         return {
             'current_location_id': self.current_location_id,
-            'locations': locations_data
+            'locations': locations_data,
+            'routes': list(getattr(self, 'routes', []) or []),
+            'active_route_id': getattr(self, 'active_route_id', None),
         }
 
     def get_terrain_color(self, terrain_id):
@@ -376,13 +387,26 @@ class GameWorld:
                     continue
                 seen_edges.add(key)
                 edges.append({'from': key[0], 'to': key[1]})
-        return {
+        player = getattr(self.game, 'player', None)
+        px = float(getattr(player, 'x', 0) or 0)
+        py = float(getattr(player, 'y', 0) or 0)
+        xs = [n.get('x', 0) or 0 for n in nodes] + [px]
+        ys = [n.get('y', 0) or 0 for n in nodes] + [py]
+        result = {
             'current': self.current_location_id,
             'nodes': nodes,
             'edges': edges,
-            'legend': legend,
-            'style': self.get_map_style(),
+            'player': {'x': px, 'y': py},
+            'bounds': {
+                'min_x': min(xs) if xs else 0.0,
+                'max_x': max(xs) if xs else 0.0,
+                'min_y': min(ys) if ys else 0.0,
+                'max_y': max(ys) if ys else 0.0,
+            },
         }
+        result['legend'] = legend
+        result['style'] = self.get_map_style()
+        return result
 
     def get_current_location(self):
         return self.locations.get(self.current_location_id)
@@ -416,6 +440,196 @@ class GameWorld:
             self.game.quests.update_quest_progress('location_discovered', location=target, location_id=target.id)
         logging.info(f"玩家从 {current.id} 移动到 {location_id}")
         return {'success': True, 'message': f"你移动到了{target.name}。", 'new_location': target}
+
+
+    def nearest_location(self, x, y):
+        best, best_d = None, None
+        for loc in self.locations.values():
+            d = math.hypot(float(loc.x) - float(x), float(loc.y) - float(y))
+            if best is None or d < best_d:
+                best, best_d = loc, d
+        return best, (best_d if best is not None else 0.0)
+
+    def _mark_location_discovered(self, loc, player):
+        if not loc or loc.discovered:
+            return
+        loc.discovered = True
+        if player is not None:
+            player.stats['locations_discovered'] = player.stats.get('locations_discovered', 0) + 1
+            if loc.id not in player.discovered_locations:
+                player.discovered_locations.append(loc.id)
+        achievements = getattr(self.game, 'achievements', None)
+        if achievements and hasattr(achievements, 'check_exploration_achievements'):
+            achievements.check_exploration_achievements()
+        quests = getattr(self.game, 'quests', None)
+        if quests and hasattr(quests, 'update_quest_progress'):
+            quests.update_quest_progress('location_discovered', location=loc, location_id=loc.id)
+
+    def discover_nearby_locations(self, player, radius=None):
+        if radius is None:
+            radius = self.INTERACT_RADIUS
+        px = float(getattr(player, 'x', 0) or 0)
+        py = float(getattr(player, 'y', 0) or 0)
+        found = []
+        for loc in self.locations.values():
+            dist = math.hypot(float(loc.x) - px, float(loc.y) - py)
+            if dist <= radius:
+                if not loc.discovered:
+                    self._mark_location_discovered(loc, player)
+                found.append(loc)
+        return found
+
+    def sync_location_from_position(self, player):
+        self.discover_nearby_locations(player)
+        loc, dist = self.nearest_location(player.x, player.y)
+        if not loc or dist > self.SNAP_RADIUS:
+            return loc
+        if loc.id != self.current_location_id:
+            self._mark_location_discovered(loc, player)
+            self.current_location_id = loc.id
+            player.location = loc.id
+        return loc
+
+    def walk_player_toward(self, player, dest_x, dest_y, max_step=None):
+        dx = float(dest_x) - float(player.x)
+        dy = float(dest_y) - float(player.y)
+        dist = math.hypot(dx, dy)
+        if dist <= 1e-9:
+            self.sync_location_from_position(player)
+            return {'success': True, 'moved': 0.0, 'arrived': True, 'x': player.x, 'y': player.y}
+        step = dist if max_step is None else min(float(max_step), dist)
+        nx = player.x + dx / dist * step
+        ny = player.y + dy / dist * step
+        player.set_position(nx, ny)
+        self.sync_location_from_position(player)
+        return {'success': True, 'moved': step, 'arrived': step >= dist - 1e-9, 'x': player.x, 'y': player.y}
+
+    def add_route(self, name, waypoints):
+        if not getattr(self, 'routes', None):
+            self.routes = []
+        rid = 'route_%d' % (len(self.routes) + 1)
+        self.routes.append({
+            'id': rid,
+            'name': name,
+            'waypoints': [list(map(float, p)) for p in waypoints],
+            'cursor': 0,
+        })
+        if not getattr(self, 'active_route_id', None):
+            self.active_route_id = rid
+        return rid
+
+    def set_active_route(self, route_id):
+        self.active_route_id = route_id
+        return self.active_route_id
+
+    def get_active_route(self):
+        rid = getattr(self, 'active_route_id', None)
+        for r in getattr(self, 'routes', []) or []:
+            if r['id'] == rid:
+                return r
+        return None
+
+    def explore_walk(self, player, rng=None):
+        rng = rng or random
+        route = self.get_active_route()
+        if route and route.get('waypoints'):
+            pts = route['waypoints']
+            idx = min(int(route.get('cursor') or 0), len(pts) - 1)
+            if idx < len(pts) - 1:
+                target = pts[idx + 1]
+            else:
+                target = pts[-1]
+            result = self.walk_player_toward(player, target[0], target[1], max_step=self.EXPLORE_DISTANCE)
+            if result.get('arrived') and idx < len(pts) - 1:
+                route['cursor'] = idx + 1
+            result['via_route'] = True
+            return result
+        ang = rng.random() * 2 * math.pi
+        dest_x = player.x + self.EXPLORE_DISTANCE * math.cos(ang)
+        dest_y = player.y + self.EXPLORE_DISTANCE * math.sin(ang)
+        result = self.walk_player_toward(player, dest_x, dest_y, max_step=self.EXPLORE_DISTANCE)
+        result['via_route'] = False
+        return result
+
+    def world_to_canvas(self, x, y, view):
+        pad = float(view.get('pad', 0) or 0)
+        scale = float(view.get('scale', 1) or 1)
+        min_x = float(view.get('min_x', 0) or 0)
+        min_y = float(view.get('min_y', 0) or 0)
+        return pad + (float(x) - min_x) * scale, pad + (float(y) - min_y) * scale
+
+    def canvas_to_world(self, cx, cy, view):
+        pad = float(view.get('pad', 0) or 0)
+        scale = float(view.get('scale', 1) or 1)
+        min_x = float(view.get('min_x', 0) or 0)
+        min_y = float(view.get('min_y', 0) or 0)
+        if scale == 0:
+            return min_x, min_y
+        return min_x + (float(cx) - pad) / scale, min_y + (float(cy) - pad) / scale
+
+    def get_nearby_interactables(self, player, radius=None):
+        if radius is None:
+            radius = self.INTERACT_RADIUS
+        px = float(getattr(player, 'x', 0) or 0)
+        py = float(getattr(player, 'y', 0) or 0)
+        items = []
+        for loc in self.locations.values():
+            dist = math.hypot(float(loc.x) - px, float(loc.y) - py)
+            if dist > radius:
+                continue
+            items.append({
+                'type': 'location',
+                'id': loc.id,
+                'name': loc.name,
+                'x': loc.x,
+                'y': loc.y,
+                'distance': dist,
+            })
+            for structure in list(getattr(loc, 'structures', None) or []):
+                items.append({
+                    'type': 'structure',
+                    'id': '%s:%s' % (loc.id, structure),
+                    'name': structure,
+                    'x': loc.x,
+                    'y': loc.y,
+                    'distance': dist,
+                })
+        npcs = getattr(getattr(self.game, 'npcs', None), 'npcs', {}) or {}
+        for npc in npcs.values():
+            loc_id = npc.get('location')
+            loc = self.locations.get(loc_id)
+            if not loc:
+                continue
+            dist = math.hypot(float(loc.x) - px, float(loc.y) - py)
+            if dist > radius:
+                continue
+            items.append({
+                'type': 'npc',
+                'id': npc.get('id'),
+                'name': npc.get('name', npc.get('id')),
+                'x': loc.x,
+                'y': loc.y,
+                'distance': dist,
+            })
+        farming = getattr(self.game, 'farming', None)
+        farmlands = getattr(farming, 'farmlands', {}) or {}
+        for loc_id in farmlands:
+            loc = self.locations.get(loc_id)
+            if not loc:
+                continue
+            dist = math.hypot(float(loc.x) - px, float(loc.y) - py)
+            if dist > radius:
+                continue
+            items.append({
+                'type': 'farmland',
+                'id': loc_id,
+                'name': '农田',
+                'x': loc.x,
+                'y': loc.y,
+                'distance': dist,
+            })
+        items.sort(key=lambda i: i.get('distance', 0))
+        return items
 
     def discover_location(self, location):
         if location.id in self.locations:

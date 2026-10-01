@@ -1,0 +1,7 @@
+{
+  "id": "official_test_pack",
+  "name": "官方测试包",
+  "version": "1.0.0",
+  "author": "Doomsday Survivor",
+  "description": "官方全局MOD，用于验证 ModManager 加载与数据合并。"
+}

@@ -36,6 +36,58 @@ class LocalDialogueEngine:
         'farewell': ('再见', '走了', '告辞'),
     }
     NIGHT_HINTS = ('出去', '打猎', '走', '夜', '晚上', '猎')
+    PERSONA_LINES = {
+        'healer': {
+            'prefix': '',
+            'injury': '先止血再消毒包扎，别让伤口感染。',
+            'hello': '我是这里的医生，先让我看看你的伤。',
+        },
+        'quest_giver': {
+            'prefix': '',
+            'injury': '我是种地的，重伤还是去找医生。',
+            'hello': '地还在，人就还有盼头。',
+        },
+        'guard': {
+            'prefix': '',
+            'injury': '先包扎，别把血味引来掠夺者。',
+            'hello': '营地外围不太平，说话短一点。',
+        },
+        'crafter': {
+            'prefix': '',
+            'injury': '我能修工具，修不了人，去找医生。',
+            'hello': '缺零件就说，别浪费好材料。',
+        },
+        'merchant': {
+            'prefix': '',
+            'injury': '药我可以卖你，自己可别硬撑。',
+            'hello': '货都在，公平交易。',
+        },
+        'explorer': {
+            'prefix': '',
+            'injury': '带着伤别往深处走。',
+            'hello': '路我熟，你想去哪？',
+        },
+        'researcher': {
+            'prefix': '',
+            'injury': '辐射和感染都要取样……也要治疗。',
+            'hello': '有新的观测数据吗？',
+        },
+        'teacher': {
+            'prefix': '',
+            'injury': '先处理伤口，再谈生存。',
+            'hello': '山里安静，慢慢说。',
+        },
+        'scout': {
+            'prefix': '',
+            'injury': '还能走吗？不能走就别出开阔地。',
+            'hello': '先报方位，再交换情报。',
+        },
+        'special': {
+            'prefix': '',
+            'injury': '血会引来不该来的东西。',
+            'hello': '有些话不宜大声说。',
+        },
+    }
 
     def __init__(self, game):
         self.game = game
@@ -118,17 +170,32 @@ class LocalDialogueEngine:
                 return False
         return False
 
+    def _persona(self, npc):
+        ntype = (npc or {}).get('type') or ''
+        return self.PERSONA_LINES.get(ntype) or {}
+
     def _apply_context(self, npc, spoken, base):
+        persona = self._persona(npc)
         extra = ""
         if self._is_night() and any(k in spoken for k in self.NIGHT_HINTS):
             extra = "夜里更危险，务必小心。"
         player = getattr(self.game, 'player', None)
-        if player is not None and getattr(player, 'health', 100) < 40:
-            if any(k in spoken for k in ('伤', '治疗', '药')):
-                extra = extra or "你看起来伤得不轻。"
-        if extra and extra not in (base or ""):
-            return f"{base}{extra}"
-        return base
+        injury_talk = any(k in spoken for k in ('伤', '治疗', '药', '血', '疼', '医'))
+        if player is not None and getattr(player, 'health', 100) < 40 and injury_talk:
+            extra = extra or persona.get('injury') or "你看起来伤得不轻。"
+        elif injury_talk and persona.get('injury'):
+            extra = extra or persona.get('injury')
+        if not spoken or any(k in spoken for k in ('你好', '嗨', '在吗')):
+            hello = persona.get('hello')
+            if hello and hello not in (base or ''):
+                extra = extra or hello
+        name = (npc or {}).get('name') or ''
+        text = base or ''
+        if extra and extra not in text:
+            text = f"{text}{extra}"
+        if name and name not in text:
+            text = f"{name}说：{text}"
+        return text
 
 
 class NPCSystem:

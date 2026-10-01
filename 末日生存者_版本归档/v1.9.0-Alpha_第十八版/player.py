@@ -42,6 +42,8 @@ class Player:
         self.last_sleep_time = None
         self.continuous_awake_hours = 0
         self.stats = {}
+        self.x = 0.0
+        self.y = 0.0
         
         
 
@@ -81,6 +83,8 @@ class Player:
             self.last_sleep_time = None
             self.continuous_awake_hours = 0
             self.stats = {'days_survived': 0, 'enemies_defeated': 0, 'locations_discovered': 1, 'items_crafted': 0, 'crops_harvested': 0, 'distance_traveled': 0, 'quests_completed': 0, 'npcs_met': 0}
+            self.x = float(character_data.get('x', 0) or 0)
+            self.y = float(character_data.get('y', 0) or 0)
             self.initialized = True
             self._reseal_integrity()
             logging.info(f"玩家角色初始化完成: {self.name}")
@@ -124,6 +128,8 @@ class Player:
             self.last_sleep_time = save_data.get('last_sleep_time')
             self.continuous_awake_hours = save_data.get('continuous_awake_hours', 0)
             self.stats = save_data.get('stats', {})
+            self.x = float(save_data.get('x', 0) or 0)
+            self.y = float(save_data.get('y', 0) or 0)
             self.initialized = True
             self._reseal_integrity()
             logging.info(f"玩家数据加载完成: {self.name}")
@@ -155,8 +161,14 @@ class Player:
             'discovered_locations': self.discovered_locations,
             'last_sleep_time': self.last_sleep_time,
             'continuous_awake_hours': self.continuous_awake_hours,
-            'stats': self.stats
+            'stats': self.stats,
+            'x': self.x,
+            'y': self.y
         }
+
+    def set_position(self, x, y):
+        self.x = float(x)
+        self.y = float(y)
 
     def _reseal_integrity(self):
         guard = getattr(self.game, 'integrity', None)

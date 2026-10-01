@@ -148,6 +148,9 @@ class TextAdventureGame:
             self.world.generate_world(world_data)
             self.player.location = self.world.current_location_id
             self.player.discovered_locations = [self.world.current_location_id]
+            start_loc = self.world.get_current_location()
+            if start_loc:
+                self.player.set_position(start_loc.x, start_loc.y)
             
             # 初始化其他系统
             self.items.initialize()
@@ -222,6 +225,9 @@ class TextAdventureGame:
                 self.world.load_data(save_data.get('world', {}))
             if self.player.location in self.world.locations:
                 self.world.current_location_id = self.player.location
+            loc = self.world.get_current_location()
+            if loc and (not getattr(self.player, 'x', 0) and not getattr(self.player, 'y', 0)):
+                self.player.set_position(loc.x, loc.y)
             
             # 加载游戏状态
             self.game_time = datetime.fromisoformat(save_data.get('game_time', datetime.now().isoformat()))
@@ -291,7 +297,10 @@ class TextAdventureGame:
     def add_game_log(self, message):
         """添加游戏日志"""
         if hasattr(self, 'ui') and self.ui:
-            timestamp = self.game_time.strftime("%H:%M")
+            try:
+                timestamp = self.game_time.strftime("%H:%M") if self.game_time else "--:--"
+            except Exception:
+                timestamp = "--:--"
             self.ui.add_log_message(f"[{timestamp}] {message}")
     
     def format_time(self):
@@ -530,6 +539,7 @@ class TextAdventureGame:
     def perform_action(self, action_type, **kwargs):
         """执行游戏动作"""
         if self.game_state != "playing":
+            self.add_game_log("现在无法执行该操作。")
             return
         try:
             if action_type == "explore":
@@ -560,6 +570,8 @@ class TextAdventureGame:
                 self.action_fertilize()
             elif action_type == "move":
                 self.action_move(kwargs.get('location_id'))
+            elif action_type == "walk_to":
+                self.action_walk_to(kwargs.get('x'), kwargs.get('y'))
             elif action_type == "use_item":
                 self.action_use_item(kwargs.get('item_id'))
             elif action_type == "fish":
@@ -587,6 +599,18 @@ class TextAdventureGame:
         except Exception as e:
             logging.error(f"执行动作时出错: {e}")
             self.add_game_log(f"执行动作时出错: {e}")
+
+    def refresh_world_ui(self):
+        ui = getattr(self, 'ui', None)
+        if not ui:
+            return
+        if hasattr(ui, 'notify_world_changed'):
+            ui.notify_world_changed()
+            return
+        if hasattr(ui, 'update_graphic_map'):
+            ui.update_graphic_map()
+        if hasattr(ui, 'update_surroundings'):
+            ui.update_surroundings()
     
     def action_explore(self):
         """探索动作"""
@@ -597,8 +621,13 @@ class TextAdventureGame:
             return
         if self.player.is_overencumbered():
             self.add_game_log("负重过高，探索变得更加吃力。")
+        if hasattr(self.world, 'explore_walk'):
+            self.world.explore_walk(self.player)
+        if hasattr(self, 'refresh_world_ui'):
+            self.refresh_world_ui()
         current_location = self.world.get_current_location()
-        self.add_game_log(f"你在{current_location.name}仔细探索...")
+        loc_name = current_location.name if current_location else "未知区域"
+        self.add_game_log(f"你在{loc_name}仔细探索...")
         self.player.modify_stamina(-10)
         self.advance_time(2)
         event_result = self.world.generate_exploration_event()
@@ -745,6 +774,31 @@ class TextAdventureGame:
         else:
             self.add_game_log(craft_result['message'])
     
+    def action_walk_to(self, x, y):
+        if x is None or y is None:
+            self.add_game_log("请指定要前往的坐标。")
+            return
+        if self.player.is_overencumbered() and not self.has_stamina(12):
+            self.add_game_log("负重过高且体力不足，无法继续赶路。")
+            return
+        result = self.world.walk_player_toward(self.player, float(x), float(y))
+        if result.get('success'):
+            if hasattr(self, 'refresh_world_ui'):
+                self.refresh_world_ui()
+            loc = self.world.get_current_location()
+            if loc:
+                self.add_game_log(f"你走到了({int(self.player.x)}, {int(self.player.y)})，附近是{loc.name}。")
+            else:
+                self.add_game_log(f"你走到了({int(self.player.x)}, {int(self.player.y)})。")
+            night = self.is_night() if hasattr(self, 'is_night') else False
+            hours = 1.0 if night else 0.5
+            self.advance_time(hours)
+            self.player.modify_stamina(-5)
+            if hasattr(self, 'try_unlock_stories'):
+                self.try_unlock_stories()
+        else:
+            self.add_game_log(result.get('message', '无法前往该位置。'))
+
     def action_move(self, location_id):
         if not location_id:
             self.add_game_log("请指定要移动到的地点。")
@@ -754,6 +808,8 @@ class TextAdventureGame:
             return
         move_result = self.world.move_to_location(location_id)
         if move_result['success']:
+            if hasattr(self, 'refresh_world_ui'):
+                self.refresh_world_ui()
             self.add_game_log(move_result['message'])
             hours = 1.0 if self.is_night() else 0.5
             self.advance_time(hours)
@@ -1110,6 +1166,8 @@ class TextAdventureGame:
             while self.game_loop_running:
                 if self.game_state == "playing" and self.player.initialized:
                     self.ui.update_status_display()
+                    if hasattr(self, 'refresh_world_ui'):
+                        self.refresh_world_ui()
                     self.check_player_status()
                 time.sleep(1)
         loop_thread = threading.Thread(target=game_loop, daemon=True)
@@ -1157,6 +1215,8 @@ class TextAdventureGame:
             self.ui.show_settings_dialog()
     
     def return_to_main_menu(self):
+        if self.game_state in ("playing", "paused") and getattr(self.player, 'initialized', False):
+            self.save_game()
         if self.game_state == "paused":
             self.resume_game()
         self.show_main_menu()

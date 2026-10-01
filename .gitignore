@@ -5,5 +5,9 @@ __pycache__/
 *.log
 saves/
 *.apk.idsig
+/DoomsdaySurvivor-*
 mods/system/
-mods/global/
+mods/global/*
+!mods/global/enabled.json
+!mods/global/official_test_pack/
+!mods/global/official_test_pack/**

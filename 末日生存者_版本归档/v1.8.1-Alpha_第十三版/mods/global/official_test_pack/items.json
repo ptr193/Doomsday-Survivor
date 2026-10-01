@@ -1,0 +1,7 @@
+{
+  "official_test_beacon": {
+    "name": "测试信标",
+    "type": "material",
+    "description": "官方测试MOD物品，无玩法效果。"
+  }
+}

@@ -5,6 +5,24 @@ from tkinter import ttk, messagebox, scrolledtext
 import logging,os
 
 class GameUI:
+    TOPIC_LABELS = {
+        'medicine': '药物', 'injuries': '伤势', 'farming': '农耕', 'radiation': '辐射',
+        'survival': '生存', 'threats': '威胁', 'security': '防卫', 'raiders': '掠夺者',
+        'weapons': '武器', 'crafting': '制作', 'materials': '材料', 'repair': '修理',
+        'exploration': '探索', 'maps': '地图', 'locations': '地点', 'trade': '交易',
+        'prices': '价格', 'rumors': '传闻', 'defense': '防具', 'ammo': '弹药',
+        'technology': '科技', 'research': '研究', 'secrets': '秘密', 'prophecy': '预言',
+        'warning': '警告', 'nature': '自然', 'meditation': '冥想',
+        'greeting': '问好', 'farewell': '道别',
+    }
+
+    @staticmethod
+    def topic_label(self_or_key, key=None):
+        if key is None:
+            key = self_or_key
+        labels = GameUI.TOPIC_LABELS
+        return labels.get(key, key)
+
     def __init__(self, root, game):
         self.root = root
         self.game = game
@@ -276,34 +294,70 @@ class GameUI:
         scrollable = self.create_scrollable_frame(label_frame, height=150)
         self.surroundings_frame = scrollable
     
+
     def update_surroundings(self):
         for widget in self.surroundings_frame.winfo_children():
             widget.destroy()
         loc = self.game.world.get_current_location()
+        nearby = []
+        if hasattr(self.game.world, 'get_nearby_interactables'):
+            nearby = self.game.world.get_nearby_interactables(self.game.player)
         if loc:
             ttk.Label(self.surroundings_frame, text=f"地点: {loc.name}", style="Status.TLabel").pack(anchor="w")
             if loc.resources:
                 res_text = ", ".join([f"{self.game.items.get_item_name(k)}x{v}" for k, v in loc.resources.items()])
                 ttk.Label(self.surroundings_frame, text=f"资源: {res_text}", style="Status.TLabel").pack(anchor="w")
+        shown_npc = set()
+        shown_loc = set()
+        for item in nearby:
+            itype = item.get('type')
+            if itype == 'npc':
+                shown_npc.add(item.get('id'))
+                npc = {'id': item.get('id'), 'name': item.get('name')}
+                npcs_all = getattr(getattr(self.game, 'npcs', None), 'npcs', {}) or {}
+                if item.get('id') in npcs_all:
+                    npc = dict(npcs_all[item.get('id')])
+                btn = ttk.Button(self.surroundings_frame, text=f"NPC: {item.get('name')}",
+                                 command=lambda n=npc: self.select_surrounding(n))
+                btn.pack(fill="x", pady=1)
+            elif itype == 'location':
+                shown_loc.add(item.get('id'))
+                if item.get('id') == getattr(self.game.player, 'location', None):
+                    continue
+                loc_obj = self.game.world.locations.get(item.get('id')) if hasattr(self.game.world, 'locations') else None
+                dest_x = loc_obj.x if loc_obj else item.get('x')
+                dest_y = loc_obj.y if loc_obj else item.get('y')
+                ttk.Button(self.surroundings_frame, text=f"前往: {item.get('name')}",
+                           command=lambda x=dest_x, y=dest_y: self.game.perform_action("walk_to", x=x, y=y)).pack(fill="x", pady=1)
+            elif itype == 'farmland':
+                ttk.Button(self.surroundings_frame, text="农田",
+                           command=self.show_farming).pack(fill="x", pady=1)
+            elif itype == 'structure':
+                ttk.Button(self.surroundings_frame, text=f"建筑: {item.get('name')}",
+                           command=lambda s=item: self.select_surrounding(s)).pack(fill="x", pady=1)
         npcs = self.game.npcs.get_npcs_at_location(self.game.player.location)
         for npc in npcs:
+            if npc.get('id') in shown_npc:
+                continue
             btn = ttk.Button(self.surroundings_frame, text=f"NPC: {npc['name']}",
                              command=lambda n=npc: self.select_surrounding(n))
             btn.pack(fill="x", pady=1)
         if self.game.farming.can_plant(self.game.player.location):
-            ttk.Button(self.surroundings_frame, text="农田",
-                       command=self.show_farming).pack(fill="x", pady=1)
+            if not any(i.get('type') == 'farmland' for i in nearby):
+                ttk.Button(self.surroundings_frame, text="农田",
+                           command=self.show_farming).pack(fill="x", pady=1)
         elif self.game.farming.is_farmable_location(self.game.player.location):
             ttk.Button(self.surroundings_frame, text="开垦农田",
                        command=lambda: self.game.perform_action("clear_farmland")).pack(fill="x", pady=1)
         connected = self.game.world.get_connected_locations() if loc else []
         for dest in connected:
-            if dest.discovered:
+            if dest.discovered and dest.id not in shown_loc:
                 ttk.Button(self.surroundings_frame, text=f"前往: {dest.name}",
-                           command=lambda lid=dest.id: self.game.perform_action("move", location_id=lid)).pack(fill="x", pady=1)
+                           command=lambda x=dest.x, y=dest.y: self.game.perform_action("walk_to", x=x, y=y)).pack(fill="x", pady=1)
         if getattr(self.game, 'is_graphic_view', lambda: False)():
-            self.update_graphic_map()
-    
+            if hasattr(self, 'update_graphic_map'):
+                self.update_graphic_map()
+
     def select_surrounding(self, obj):
         self.selected_surrounding = obj
         self.update_action_buttons()
@@ -320,8 +374,10 @@ class GameUI:
         self.graphic_frame = ttk.LabelFrame(parent, text="俯视地图 (G切换文字/图形)", padding=5)
         self.map_canvas = tk.Canvas(self.graphic_frame, bg="#1a1a1a", height=260, highlightthickness=0)
         self.map_canvas.pack(fill="both", expand=True)
-        self.map_canvas.bind("<Button-1>", self._on_graphic_map_click)
-        hint = ttk.Label(self.graphic_frame, text="点击地点移动  |  黄点=NPC  |  暗点=未发现  |  G 切换", style="Status.TLabel")
+        self._map_press = None
+        self.map_canvas.bind("<ButtonPress-1>", self._on_graphic_map_press)
+        self.map_canvas.bind("<ButtonRelease-1>", self._on_graphic_map_click)
+        hint = ttk.Label(self.graphic_frame, text="点击任意位置走动  |  黄点=NPC  |  暗点=未发现  |  G 切换", style="Status.TLabel")
         hint.pack(anchor="w", pady=(4, 0))
 
     def apply_view_mode(self):
@@ -333,11 +389,11 @@ class GameUI:
         if log_widget:
             pack_kw['before'] = log_widget
         if graphic:
-            if surroundings:
-                surroundings.pack_forget()
             if graphic_frame:
                 graphic_frame.pack(**pack_kw)
                 self.update_graphic_map()
+            if surroundings:
+                surroundings.pack(**pack_kw)
         else:
             if graphic_frame:
                 graphic_frame.pack_forget()
@@ -360,15 +416,22 @@ class GameUI:
             pass
         snapshot = self.game.world.get_map_snapshot() if hasattr(self.game.world, 'get_map_snapshot') else {'nodes': [], 'edges': []}
         nodes = snapshot.get('nodes') or []
-        if not nodes:
+        player_pos = snapshot.get('player') or {}
+        if not nodes and not player_pos:
             canvas.create_text(120, 80, text="暂无已发现地点", fill="#cccccc")
             return
         style = snapshot.get('style') or {}
         legend = snapshot.get('legend') or {}
         xs = [n.get('x', 0) or 0 for n in nodes]
         ys = [n.get('y', 0) or 0 for n in nodes]
-        min_x, max_x = min(xs), max(xs)
-        min_y, max_y = min(ys), max(ys)
+        if player_pos:
+            xs.append(player_pos.get('x', 0) or 0)
+            ys.append(player_pos.get('y', 0) or 0)
+        bounds = snapshot.get('bounds') or {}
+        min_x = bounds.get('min_x', min(xs) if xs else 0)
+        max_x = bounds.get('max_x', max(xs) if xs else 0)
+        min_y = bounds.get('min_y', min(ys) if ys else 0)
+        max_y = bounds.get('max_y', max(ys) if ys else 0)
         width = canvas.winfo_width() or 420
         height = canvas.winfo_height() or 260
         if callable(width):
@@ -425,23 +488,99 @@ class GameUI:
             canvas.create_rectangle(width - 88, ly - 5, width - 76, ly + 5, fill=c, outline="#888")
             canvas.create_text(width - 44, ly, text=name, fill="#cccccc", font=("Arial", 8))
             ly += 14
+        if player_pos:
+            px, py = to_canvas(player_pos.get('x', 0) or 0, player_pos.get('y', 0) or 0)
+            canvas.create_oval(px - 6, py - 6, px + 6, py + 6, fill="#ff4d4d", outline="#ffffff", width=2, tags="player")
+            canvas.create_text(px, py + 16, text="你", fill="#ffcccc", font=("Arial", 8), tags="player")
+
+    def _on_graphic_map_press(self, event):
+        self._map_press = (getattr(event, 'x', 0), getattr(event, 'y', 0), getattr(event, 'time', 0) or 0)
+
+    def _confirm_map_click(self, event):
+        press = getattr(self, '_map_press', None)
+        layout = getattr(self, 'mobile_layout', None)
+        require_release = bool(layout and getattr(layout, 'map_click_requires_release', False))
+        if require_release or press:
+            x1, y1, t1 = press or (getattr(event, 'x', 0), getattr(event, 'y', 0), getattr(event, 'time', 0) or 0)
+            x2 = getattr(event, 'x', x1)
+            y2 = getattr(event, 'y', y1)
+            t2 = getattr(event, 'time', t1) or t1
+            duration = max(0, int(t2) - int(t1)) if t2 and t1 else 80
+            gesture = getattr(self, 'gesture', None)
+            if gesture and hasattr(gesture, 'is_confirm_click'):
+                if not gesture.is_confirm_click(x1, y1, x2, y2, duration, same_widget=True):
+                    return False
+        return True
+
+
+    def notify_world_changed(self):
+        if hasattr(self, 'update_graphic_map'):
+            self.update_graphic_map()
+        if hasattr(self, 'update_surroundings'):
+            self.update_surroundings()
+
+    def _map_view_from_canvas(self, canvas):
+        snapshot = self.game.world.get_map_snapshot() if hasattr(self.game.world, 'get_map_snapshot') else {'nodes': []}
+        nodes = snapshot.get('nodes') or []
+        player_pos = snapshot.get('player') or {}
+        if not nodes:
+            xs = [getattr(loc, 'x', 0) or 0 for loc in getattr(self.game.world, 'locations', {}).values()]
+            ys = [getattr(loc, 'y', 0) or 0 for loc in getattr(self.game.world, 'locations', {}).values()]
+            if not xs and not player_pos:
+                return None
+            min_x, max_x = (min(xs), max(xs)) if xs else (0, 0)
+            min_y, max_y = (min(ys), max(ys)) if ys else (0, 0)
+        else:
+            xs = [n.get('x', 0) or 0 for n in nodes]
+            ys = [n.get('y', 0) or 0 for n in nodes]
+            min_x, max_x = min(xs), max(xs)
+            min_y, max_y = min(ys), max(ys)
+        if player_pos:
+            xs = list(xs) + [player_pos.get('x', 0) or 0]
+            ys = list(ys) + [player_pos.get('y', 0) or 0]
+            bounds = snapshot.get('bounds') or {}
+            min_x = bounds.get('min_x', min(xs) if xs else 0)
+            max_x = bounds.get('max_x', max(xs) if xs else 0)
+            min_y = bounds.get('min_y', min(ys) if ys else 0)
+            max_y = bounds.get('max_y', max(ys) if ys else 0)
+        width = canvas.winfo_width() or 420
+        height = canvas.winfo_height() or 260
+        if callable(width):
+            width = 420
+        if callable(height):
+            height = 260
+        pad = 40
+        legend_w = 92
+        span_x = max(1.0, float(max_x - min_x))
+        span_y = max(1.0, float(max_y - min_y))
+        scale = min((max(width - pad * 2 - legend_w, 80)) / span_x, (max(height - pad * 2, 80)) / span_y)
+        return {'min_x': min_x, 'max_x': max_x, 'min_y': min_y, 'max_y': max_y, 'pad': pad, 'scale': scale, 'width': width, 'height': height}
+
+    def _walk_to_map_event(self, canvas, event):
+        if not self._confirm_map_click(event):
+            return
+        items = canvas.find_withtag("current") if hasattr(canvas, 'find_withtag') else []
+        tags = canvas.gettags(items[0]) if items and hasattr(canvas, 'gettags') else ()
+        loc_id = tags[0] if tags else None
+        locations = getattr(self.game.world, 'locations', {})
+        if loc_id in locations:
+            loc = locations[loc_id]
+            self.game.perform_action("walk_to", x=loc.x, y=loc.y)
+            return
+        view = self._map_view_from_canvas(canvas)
+        if view and hasattr(self.game.world, 'canvas_to_world'):
+            wx, wy = self.game.world.canvas_to_world(event.x, event.y, view)
+            self.game.perform_action("walk_to", x=wx, y=wy)
 
     def _on_graphic_map_click(self, event):
         canvas = getattr(self, 'map_canvas', None)
         if not canvas:
             return
-        items = canvas.find_withtag("current") if hasattr(canvas, 'find_withtag') else []
-        if not items:
-            return
-        tags = canvas.gettags(items[0]) if hasattr(canvas, 'gettags') else ()
-        if not tags:
-            return
-        loc_id = tags[0]
-        locations = getattr(self.game.world, 'locations', {})
-        if loc_id in locations:
-            self.game.perform_action("move", location_id=loc_id)
+        self._walk_to_map_event(canvas, event)
+        if hasattr(self, 'update_graphic_map'):
             self.update_graphic_map()
-    
+        self.update_surroundings()
+
     def create_action_buttons_frame(self, parent):
         frame = ttk.LabelFrame(parent, text="操作", padding=5)
         frame.pack(side="right", fill="y", padx=(5,0))
@@ -453,6 +592,9 @@ class GameUI:
         self.action_scrollable.bind("<Configure>", lambda e: self.action_canvas.configure(scrollregion=self.action_canvas.bbox("all")))
         self.action_canvas.create_window((0,0), window=self.action_scrollable, anchor="nw")
         self.action_canvas.configure(yscrollcommand=self.action_scrollbar.set)
+        def _sync_action_width(event):
+            self.action_canvas.itemconfig(1, width=event.width)
+        self.action_canvas.bind("<Configure>", _sync_action_width)
         self.action_canvas.pack(side="left", fill="both", expand=True)
         self.action_scrollbar.pack(side="right", fill="y")
     
@@ -462,9 +604,17 @@ class GameUI:
         # 检查是否有选中事物或物品
         if hasattr(self, 'selected_surrounding') and self.selected_surrounding:
             obj = self.selected_surrounding
-            ttk.Button(self.action_scrollable, text="对话", command=lambda: self.do_surrounding_action(obj, "对话")).pack(fill="x", pady=2)
+            is_npc = isinstance(obj, dict) and (obj.get('dialogue') or obj.get('services') or obj.get('type') in (
+                'healer', 'quest_giver', 'guard', 'crafter', 'merchant', 'explorer',
+                'researcher', 'teacher', 'scout', 'special'
+            ))
+            if is_npc:
+                ttk.Button(self.action_scrollable, text="对话", command=lambda: self.do_surrounding_action(obj, "对话")).pack(fill="x", pady=2)
+            elif isinstance(obj, dict) and obj.get('type') in ('location', 'structure', 'farmland'):
+                dest_x, dest_y = obj.get('x'), obj.get('y')
+                ttk.Button(self.action_scrollable, text="前往", command=lambda x=dest_x, y=dest_y: self.game.perform_action("walk_to", x=x, y=y)).pack(fill="x", pady=2)
             ttk.Button(self.action_scrollable, text="取消选择", command=self.clear_surrounding_selection).pack(fill="x", pady=2)
-            if 'services' in obj:
+            if isinstance(obj, dict) and 'services' in obj:
                 for service in obj['services']:
                     label = self.get_service_label(service)
                     btn = ttk.Button(self.action_scrollable, text=label, command=lambda s=service: self.do_surrounding_action(obj, s))
@@ -519,13 +669,25 @@ class GameUI:
         self.update_action_buttons()
 
     def do_surrounding_action(self, obj, service):
+        if not isinstance(obj, dict):
+            return
         npc_id = obj.get('id')
+        npc = None
+        if npc_id and hasattr(self.game, 'npcs') and hasattr(self.game.npcs, 'get_npc'):
+            npc = self.game.npcs.get_npc(npc_id)
         if service in ("对话", "dialogue"):
-            greeting = obj.get('dialogue', {}).get('greeting', "......")
-            self.show_dialogue_window(obj, greeting)
-            self.game.npcs.record_interaction(npc_id)
-            self.game.quests.update_quest_progress('npc_talked', npc_id=npc_id)
-            self.game.quests.update_quest_progress('npc_met', npc_id=npc_id)
+            target = npc or obj
+            dialogue = target.get('dialogue') if isinstance(target, dict) else None
+            if not dialogue:
+                self.game.add_game_log(f"{obj.get('name', '目标')}无法对话。")
+                return
+            greeting = dialogue.get('greeting', "......")
+            self.show_dialogue_window(target, greeting)
+            if npc:
+                self.game.npcs.record_interaction(npc_id)
+                self.game.quests.update_quest_progress('npc_talked', npc_id=npc_id)
+                self.game.quests.update_quest_progress('npc_met', npc_id=npc_id)
+            return
         elif service in ("交易", "trade", "medical_supplies", "tech_items"):
             self.show_npc_trade(obj)
         elif service in ("任务", "quests", "special_quests"):
@@ -1006,14 +1168,27 @@ class GameUI:
                 label = f"{loc.name} [耕地]"
                 canvas.create_rectangle(loc.x-6, loc.y+10, loc.x+6, loc.y+16, fill="#c4a35a", outline="", tags=loc.id)
             canvas.create_text(loc.x, loc.y-12, text=label, fill="white", font=("Arial", 9), tags=loc.id)
+        player = getattr(self.game, 'player', None)
+        px = float(getattr(player, 'x', 0) or 0) if player else 0
+        py = float(getattr(player, 'y', 0) or 0) if player else 0
+        canvas.create_oval(px-7, py-7, px+7, py+7, fill="#ff4d4d", outline="#ffffff", width=2, tags="player")
+        canvas.create_text(px, py+16, text="你", fill="#ffcccc", font=("Arial", 9), tags="player")
+        def on_map_press(event):
+            self._map_press = (getattr(event, 'x', 0), getattr(event, 'y', 0), getattr(event, 'time', 0) or 0)
+
         def on_map_click(event):
-            items = canvas.find_withtag("current")
-            if items:
-                loc_id = canvas.gettags(items[0])[0]
-                if loc_id in locations:
-                    self.game.perform_action("move", location_id=loc_id)
-                    map_win.destroy()
-        canvas.tag_bind("all", "<Button-1>", on_map_click)
+            if hasattr(self, '_walk_to_map_event'):
+                self._walk_to_map_event(canvas, event)
+            else:
+                items = canvas.find_withtag("current")
+                if items:
+                    loc_id = canvas.gettags(items[0])[0]
+                    if loc_id in locations:
+                        loc = locations[loc_id]
+                        self.game.perform_action("walk_to", x=loc.x, y=loc.y)
+            map_win.destroy()
+        canvas.bind("<ButtonPress-1>", on_map_press)
+        canvas.bind("<ButtonRelease-1>", on_map_click)
         ttk.Button(map_win, text="关闭", command=map_win.destroy).pack(pady=5)
     
     def show_crafting(self):
@@ -1548,7 +1723,7 @@ class GameUI:
         ttk.Button(dialog, text="取消", command=dialog.destroy).pack(pady=5)
     
     def return_to_main_menu(self):
-        result = messagebox.askyesno("确认", "确定要返回主菜单吗？未保存的进度将会丢失。")
+        result = messagebox.askyesno("确认", "返回主菜单将自动保存当前进度。确定返回？")
         if result:
             self.game.return_to_main_menu()
     
@@ -1720,7 +1895,7 @@ class GameUI:
         options_frame.pack(fill="x", padx=10, pady=10)
         topics = list(npc['dialogue'].get('topics', {}).keys())
         for topic in topics:
-            ttk.Button(options_frame, text=topic, command=lambda t=topic: self.show_topic_dialogue(npc, t, dialogue_text)).pack(side="left", padx=5)
+            ttk.Button(options_frame, text=self.topic_label(topic), command=lambda t=topic: self.show_topic_dialogue(npc, t, dialogue_text)).pack(side="left", padx=5)
         ttk.Button(options_frame, text="再见", command=win.destroy).pack(side="right")
     
     def show_topic_dialogue(self, npc, topic, text_widget):

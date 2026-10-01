@@ -3,6 +3,201 @@
 import random
 import logging
 
+class LocalDialogueEngine:
+    TOPIC_ALIASES = {
+        'injuries': ('伤', '伤口', '治疗', '疼', '血', '医', '受伤'),
+        'medicine': ('药', '药品', '医疗', '治疗', '健康'),
+        'radiation': ('辐射', '放射', '核'),
+        'farming': ('地', '粮', '农', '种', '田'),
+        'survival': ('生存', '活', '安全', '打猎', '猎'),
+        'threats': ('晚上', '夜', '安全', '危险', '变异', '怪物'),
+        'security': ('安全', '警戒', '防卫', '掠夺'),
+        'raiders': ('掠夺', '土匪', '敌人'),
+        'weapons': ('武器', '枪', '刀', '装备'),
+        'crafting': ('制作', '工艺', '工具'),
+        'materials': ('材料', '资源'),
+        'repair': ('修理', '修'),
+        'exploration': ('探索', '秘密'),
+        'maps': ('地图', '路', '出去', '捷径'),
+        'locations': ('地点', '位置'),
+        'trade': ('交易', '买', '卖', '货'),
+        'prices': ('价格', '贵', '便宜'),
+        'rumors': ('消息', '听说', '谣言'),
+        'defense': ('防具', '护甲', '防御'),
+        'ammo': ('弹药', '子弹'),
+        'technology': ('科技', '技术'),
+        'research': ('研究', '实验'),
+        'secrets': ('秘密', '真相'),
+        'prophecy': ('预言', '星星'),
+        'warning': ('警告', '小心', '相信'),
+        'nature': ('自然', '山'),
+        'meditation': ('平静', '冥想', '内心'),
+        'greeting': ('你好', '嗨', '在吗'),
+        'farewell': ('再见', '走了', '告辞'),
+    }
+    NIGHT_HINTS = ('出去', '打猎', '走', '夜', '晚上', '猎')
+    PERSONA_LINES = {
+        'healer': {
+            'prefix': '',
+            'injury': '先止血再消毒包扎，别让伤口感染。',
+            'hello': '我是这里的医生，先让我看看你的伤。',
+        },
+        'quest_giver': {
+            'prefix': '',
+            'injury': '我是种地的，重伤还是去找医生。',
+            'hello': '地还在，人就还有盼头。',
+        },
+        'guard': {
+            'prefix': '',
+            'injury': '先包扎，别把血味引来掠夺者。',
+            'hello': '营地外围不太平，说话短一点。',
+        },
+        'crafter': {
+            'prefix': '',
+            'injury': '我能修工具，修不了人，去找医生。',
+            'hello': '缺零件就说，别浪费好材料。',
+        },
+        'merchant': {
+            'prefix': '',
+            'injury': '药我可以卖你，自己可别硬撑。',
+            'hello': '货都在，公平交易。',
+        },
+        'explorer': {
+            'prefix': '',
+            'injury': '带着伤别往深处走。',
+            'hello': '路我熟，你想去哪？',
+        },
+        'researcher': {
+            'prefix': '',
+            'injury': '辐射和感染都要取样……也要治疗。',
+            'hello': '有新的观测数据吗？',
+        },
+        'teacher': {
+            'prefix': '',
+            'injury': '先处理伤口，再谈生存。',
+            'hello': '山里安静，慢慢说。',
+        },
+        'scout': {
+            'prefix': '',
+            'injury': '还能走吗？不能走就别出开阔地。',
+            'hello': '先报方位，再交换情报。',
+        },
+        'special': {
+            'prefix': '',
+            'injury': '血会引来不该来的东西。',
+            'hello': '有些话不宜大声说。',
+        },
+    }
+
+    def __init__(self, game):
+        self.game = game
+        self._history = {}
+
+    def _npc(self, npc_id):
+        npcs = getattr(self.game, 'npcs', None)
+        if npcs and hasattr(npcs, 'get_npc'):
+            return npcs.get_npc(npc_id)
+        return None
+
+    def _push(self, npc_id, role, text):
+        self._history.setdefault(npc_id, []).append({'role': role, 'text': text})
+
+    def history(self, npc_id):
+        return list(self._history.get(npc_id, []))
+
+    def greet(self, npc_id):
+        npc = self._npc(npc_id)
+        if not npc:
+            return "......"
+        text = npc.get('dialogue', {}).get('greeting') or "......"
+        self._push(npc_id, 'npc', text)
+        return text
+
+    def farewell(self, npc_id):
+        npc = self._npc(npc_id)
+        if not npc:
+            return "......"
+        text = npc.get('dialogue', {}).get('farewell') or "......"
+        self._push(npc_id, 'npc', text)
+        return text
+
+    def reply(self, npc_id, player_text):
+        npc = self._npc(npc_id)
+        if not npc:
+            return "......"
+        spoken = (player_text or '').strip()
+        self._push(npc_id, 'player', spoken)
+        base = self._match_topic(npc, spoken)
+        flavored = self._apply_context(npc, spoken, base)
+        self._push(npc_id, 'npc', flavored)
+        return flavored
+
+    def _match_topic(self, npc, spoken):
+        dialogue = npc.get('dialogue') or {}
+        topics = dict(dialogue.get('topics') or {})
+        if dialogue.get('greeting'):
+            topics['greeting'] = dialogue['greeting']
+        if dialogue.get('farewell'):
+            topics['farewell'] = dialogue['farewell']
+        if not spoken:
+            return dialogue.get('greeting') or "......"
+        best_key = None
+        best_score = 0
+        for key, text in topics.items():
+            score = 0
+            if key and key in spoken:
+                score += 3
+            for alias in self.TOPIC_ALIASES.get(key, ()):
+                if alias and alias in spoken:
+                    score += 2
+            blob = str(text or '')
+            for ch in set(spoken):
+                if ch.strip() and ch in blob:
+                    score += 0.15
+            if score > best_score:
+                best_score = score
+                best_key = key
+        if best_key and best_score >= 1.5:
+            return topics[best_key]
+        return dialogue.get('greeting') or "我现在没什么可说的。"
+
+    def _is_night(self):
+        checker = getattr(self.game, 'is_night', None)
+        if callable(checker):
+            try:
+                return bool(checker())
+            except Exception:
+                return False
+        return False
+
+    def _persona(self, npc):
+        ntype = (npc or {}).get('type') or ''
+        return self.PERSONA_LINES.get(ntype) or {}
+
+    def _apply_context(self, npc, spoken, base):
+        persona = self._persona(npc)
+        extra = ""
+        if self._is_night() and any(k in spoken for k in self.NIGHT_HINTS):
+            extra = "夜里更危险，务必小心。"
+        player = getattr(self.game, 'player', None)
+        injury_talk = any(k in spoken for k in ('伤', '治疗', '药', '血', '疼', '医'))
+        if player is not None and getattr(player, 'health', 100) < 40 and injury_talk:
+            extra = extra or persona.get('injury') or "你看起来伤得不轻。"
+        elif injury_talk and persona.get('injury'):
+            extra = extra or persona.get('injury')
+        if not spoken or any(k in spoken for k in ('你好', '嗨', '在吗')):
+            hello = persona.get('hello')
+            if hello and hello not in (base or ''):
+                extra = extra or hello
+        name = (npc or {}).get('name') or ''
+        text = base or ''
+        if extra and extra not in text:
+            text = f"{text}{extra}"
+        if name and name not in text:
+            text = f"{name}说：{text}"
+        return text
+
+
 class NPCSystem:
     def __init__(self, game):
         self.game = game
@@ -18,6 +213,7 @@ class NPCSystem:
             self.create_npcs()
             self.create_shop_inventories()
             self.initialize_relationships()
+            self.dialogue_engine = LocalDialogueEngine(self.game)
             self.initialized = True
             logging.info("NPC系统初始化完成")
         except Exception as e:
@@ -97,6 +293,11 @@ class NPCSystem:
         for shop_id, shop in self.shop_inventories.items():
             shops_data[shop_id] = {'items': {iid: {'stock': info['stock']} for iid, info in shop['items'].items()}}
         return {'relationships': self.relationships, 'npcs': npcs_data, 'shops': shops_data}
+
+    def chat(self, npc_id, player_text):
+        if not getattr(self, 'dialogue_engine', None):
+            self.dialogue_engine = LocalDialogueEngine(self.game)
+        return self.dialogue_engine.reply(npc_id, player_text)
 
     def get_npc(self, npc_id):
         return self.npcs.get(npc_id)

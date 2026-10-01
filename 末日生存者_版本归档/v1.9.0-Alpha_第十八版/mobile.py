@@ -27,6 +27,7 @@ class MobileLayout:
             self.safe_bottom = 34 if self.is_mobile else 0
         self.bottom_bar_height = 72 if self.is_mobile else 0
         self.min_tap_size = 44 if self.is_mobile else 32
+        self.map_click_requires_release = True
         self.one_hand_top = int(self.height * 0.5)
 
     def core_action_ys(self):
@@ -107,6 +108,11 @@ class GestureHandler:
         if abs(dx) >= abs(dy):
             return 'swipe_left' if dx < 0 else 'swipe_right'
         return 'swipe_up' if dy < 0 else 'swipe_down'
+
+    def is_confirm_click(self, x1, y1, x2, y2, duration_ms, same_widget=True):
+        if not same_widget:
+            return False
+        return self.classify(x1, y1, x2, y2, duration_ms) == 'tap'
 
     def pinch(self, start_scale, end_scale):
         if float(end_scale) > float(start_scale):

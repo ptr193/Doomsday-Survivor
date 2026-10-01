@@ -130,7 +130,10 @@ class ModManager:
             mod_path = os.path.join(self.global_mods_path, mod_id)
             if not os.path.isdir(mod_path):
                 continue
-            if mod_id in self.enabled_global_mods and self.enabled_global_mods[mod_id]:
+            enabled = self.enabled_global_mods.get(mod_id)
+            if enabled is None and mod_id == 'official_test_pack':
+                enabled = True
+            if enabled:
                 self.apply_mod(mod_path)
 
     def apply_mod(self, mod_path: str):
