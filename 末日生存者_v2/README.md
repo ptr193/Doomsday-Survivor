@@ -1,86 +1,92 @@
 # 末日生存者 v2.0.0
 
-俯视角 2D 末日生存游戏，按「引擎层 / 资源层 / 行为层」三层架构组织。**PC 端与手机端为两套完全独立的代码库**，不共享代码文件，分别针对键鼠与触屏重新实现。
+俯视角 2D 末日生存游戏，按「引擎层 / 资源层 / 行为层」三层架构组织。**电脑端使用 C++，手机端使用 Kotlin，两端是两套独立代码库**，不共享代码文件；两端共用同一份游戏内容数据与同一套 JSON 存档格式（存档互通）。
+
+手游为横屏触屏游戏，参考《阿瑞斯病毒》的俯视角 2D 表现与操作布局：左虚拟摇杆、右下攻击/互动/恢复按钮、顶部 HUD、底部功能栏、抽屉式面板。
 
 ## 目录结构
 
 ```
 末日生存者_v2/
-├── docs/
-│   ├── 架构设计.md        # 三层架构、系统设计与端游/手游分离说明
-│   ├── 素材说明.md        # Seedream 生成素材清单与替换方式
-│   ├── 更新日志.md        # v2.0.0 更新内容
-│   └── 游戏设定笔记.md    # 世界观/剧情生成器/地形/世界设定来源
-├── pc/                    # 端游 PC 独立工程
-│   ├── index.html
-│   ├── styles.css
-│   ├── assets/images/     # Seedream 生成的图片素材
-│   ├── mods/              # MOD 数据包（index.json + official_core）
-│   ├── src/
-│   │   ├── engine/        # ① 引擎层：时间/任务/输入/输出/启动/连接/性能/兼容/校验
-│   │   ├── resources/     # ② 资源层：素材管理与音效接口
-│   │   ├── behavior/      # ③ 行为层：世界/玩家/物品/战斗/任务/剧情/MOD/存档/渲染
-│   │   ├── ui.js          # 端游 HUD 与面板
-│   │   └── main.js        # 启动装配
-│   ├── tests/core.test.js
-│   └── package.json
-└── mobile/                # 手游独立工程（触屏优先重写）
-    ├── index.html
-    ├── styles.css
-    ├── assets/images/
-    ├── mods/
-    ├── src/
-    │   ├── engine/        # 触控、移动渲染、时间、性能、存储校验、启动
-    │   ├── resources/
-    │   ├── behavior/      # 独立实现的世界/玩家/战斗/任务/剧情/MOD/存档/渲染
-    │   ├── ui.js          # 触屏 HUD、虚拟摇杆、底部抽屉
-    │   └── main.js
-    ├── tests/core.test.js
-    └── package.json
+├── docs/                     # 架构、打包、内容移植、素材、更新日志
+├── shared/                   # 两端共用的内容数据（JSON/故事文本/MOD/互通存档样例）
+│   ├── data/                 # 原版 v1.9.1 全量数据（物品/敌人/任务/配方/NPC/地形/作物/野生动物/地点/行动）
+│   ├── mods/                 # MOD 数据包
+│   └── fixtures/             # 跨端存档互通样例（C++ 导出 / Kotlin 导出）
+├── pc/                       # 端游（C++17 + Raylib，CMake）
+│   ├── src/engine/           # ① 引擎层
+│   ├── src/resources/        # ② 资源层
+│   ├── src/behavior/         # ③ 行为层（可独立测试）
+│   ├── src/ui/               # 表现层：HUD/面板/对话
+│   ├── tests/                # 行为层测试
+│   ├── assets/               # 图片、字体、数据、故事、MOD
+│   ├── scripts/              # Linux/Windows/macOS 构建打包脚本
+│   ├── cmake/                # MinGW 交叉编译工具链
+│   └── packaging/            # macOS Info.plist
+├── mobile/                   # 手游（Kotlin，Android 横屏工程）
+│   ├── core/                 # 纯 Kotlin 核心：引擎层/资源层/行为层（JVM 单元测试）
+│   ├── app/                  # Android 表现层：横屏 Canvas + 触控 + HUD/面板
+│   ├── scripts/              # Android/iOS 构建脚本
+│   └── ...
+└── dist/                     # 已构建的可分发产物
+    ├── linux/                # Linux 可执行包 tar.gz
+    ├── windows/              # Windows EXE 包 zip
+    └── android/              # Android APK
 ```
 
-## 运行方式
+## 已构建产物
 
-### PC 端
+- Linux：`dist/linux/DoomsdaySurvivor-v2.0.0-linux-x86_64.tar.gz`
+- Windows：`dist/windows/DoomsdaySurvivor-v2.0.0-win64.zip`（含 `DoomsdaySurvivor-v2.exe`）
+- Android：`dist/android/DoomsdaySurvivor-v2.0.0-android.apk`
+- macOS / iOS：构建脚本已提供（`pc/scripts/build_macos.sh`、`mobile/scripts/build_ios.sh`），需在 macOS + Xcode 环境执行
+
+## 运行
+
+### PC（Linux / Windows）
 
 ```bash
+# Linux（在解压目录中）
+./bin/DoomsdaySurvivor-v2
+
+# 或从源码构建
 cd pc
-python3 -m http.server 8080
-# 打开 http://localhost:8080
+bash scripts/build_linux.sh     # 生成 dist/linux
+bash scripts/build_windows.sh   # 生成 dist/windows（需 MinGW-w64）
 ```
 
-操作：`WASD/方向键` 移动，`Shift` 冲刺，鼠标左键点击地面自动行走，鼠标右键或 `空格` 攻击，`E` 互动，`F` 快捷恢复，`Tab/I` 背包，`C` 制作，`Q` 任务，`B` 故事书，`M` 地图，`Esc` 菜单。
+操作：`WASD/方向键` 移动，`Shift` 冲刺，鼠标左键点击行走，鼠标右键/空格攻击，`E` 互动，`F` 快捷恢复，`Tab/I` 背包，`C` 制作，`Q` 任务，`B` 故事书，`M` 地图，`Esc` 菜单。
 
-### 手机端
+### 手机（Android 横屏）
 
 ```bash
+# 安装 dist/android/DoomsdaySurvivor-v2.0.0-android.apk 到 Android 设备
+# 或重新构建
 cd mobile
-python3 -m http.server 8081
-# 手机或浏览器设备模拟打开 http://localhost:8081
+bash scripts/build_android.sh
 ```
 
-操作：左下虚拟摇杆移动（推到底冲刺），点击地面自动寻路，右下「攻击 / 互动 / 恢复」大按钮，底部栏打开背包 / 制作 / 任务 / 故事 / 地图 / 菜单。
+操作：左下虚拟摇杆移动（推到底冲刺），点击地面行走，右下「攻击」自动朝向最近敌人、「互动」采集/交谈/探索/休息、「恢复」快捷使用物品，底部栏打开背包/制作/任务/故事/地图/农田/菜单。
 
 ## 测试
 
 ```bash
-# PC 端
-cd pc && node --test tests/*.test.js
+# C++ 行为层测试（147+ 项断言）
+cd pc && cmake -S . -B build-cmake && cmake --build build-cmake && ./build/ds_tests
 
-# 手机端
-cd mobile && node --test tests/*.test.js
+# Kotlin 核心测试（10 项测试）
+cd mobile && gradle :core:test --no-daemon
 ```
 
-## 已实现内容（v2.0.0）
+跨端存档互通测试：C++ 测试导出 `shared/fixtures/save_from_cpp.json`，Kotlin 测试读取并再导出 `shared/fixtures/save_from_kotlin.json`，C++ 测试读取校验，双向均通过。
 
-- 种子世界 + 柏林噪音地形（水域/河岸/荒原/密林/废墟/灰烬高地）、天气、温度、季节
-- 俯视角 2D 渲染：纹理瓦片、树木/岩石/浆果/废墟/补给箱、营地/商人/研究所、天气粒子、昼夜光照
-- 玩家：生命/体力/饥饿/口渴/辐射、经验升级、背包、武器/防具、快捷恢复
-- 采集与制作：木材/废铁/布料/草药/辐射结晶等，9 个基础配方
-- 战斗：变异狼/辐射爬虫/拾荒者/变异巨兽（BOSS），自动索敌（手游）、掉落、经验
-- NPC：流浪商人对话（本地规则对话机 + 记忆）与交易
-- 任务系统：5 个基础任务 + MOD 任务，事件推进与领奖
-- 故事书系统：官方故事、剧情生成器（事前生成/实时续写、6 项参数）、玩家投稿（创作基金）、MOD 故事
-- MOD 系统：官方核心包 + 玩家 JSON 导入、启停、持久化
-- 存档：自动存档 + 3 个手动槽位、校验签名、篡改检测
-- 三层架构与端游/手游双独立实现
+## 已实现内容
+
+- **原版内容全量移植**：90 件物品（+3 个合成产物/奖励补全）、22 种敌人（含 4 个 BOSS）、30 个配方、13 个任务、15 个 NPC、9 种地形、11 种作物、11 种野生动物、19 个地点、16 篇官方故事、16 个行动
+- **俯视角 2D 世界**：种子 + 柏林噪音生成地形/天气/温度/季节/资源点，地标与探索，昼夜光照，天气粒子
+- **玩法**：采集、制作、战斗（BOSS 分阶段）、任务、NPC 对话/服务/交易、农业（种植/浇水/除草/收获）、狩猎、故事书、剧情生成器、玩家投稿、MOD、存档
+- **三层架构**：两端独立实现引擎层、资源层、行为层
+- **存档互通**：C++ 与 Kotlin 共用 JSON 结构，可互相读取
+- **素材**：图片由 Seedream 生成；动画由 Canvas / Raylib 程序化绘制
+
+详细说明见 [docs/架构设计.md](docs/架构设计.md)、[docs/打包说明.md](docs/打包说明.md)、[docs/内容移植清单.md](docs/内容移植清单.md)。

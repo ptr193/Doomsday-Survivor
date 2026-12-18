@@ -1,0 +1,282 @@
+{
+  "payload": {
+    "clock": {
+      "dayLength": 240.0,
+      "totalSeconds": 32400.0
+    },
+    "farm": [],
+    "flags": {
+      "day": 1,
+      "labLooted": false,
+      "metNpcs": [],
+      "weather": "clear"
+    },
+    "format": "doomsday-survivor-save",
+    "meta": {
+      "day": 1,
+      "level": 1,
+      "name": "阿兔",
+      "seed": "cpp-integration",
+      "storyTitle": "余烬余温"
+    },
+    "npcMemory": {},
+    "player": {
+      "attributes": {
+        "agility": 5,
+        "endurance": 5,
+        "intelligence": 5,
+        "luck": 5,
+        "strength": 5
+      },
+      "currentLocation": "starting_area",
+      "dir": 0.0,
+      "discoveredLocations": [
+        "north_forest",
+        "starting_area"
+      ],
+      "equipment": {
+        "accessory1": "",
+        "accessory2": "",
+        "backpack": "",
+        "chest": "",
+        "head": "",
+        "legs": "",
+        "weapon": "knife"
+      },
+      "fatigue": 0.0,
+      "hp": 100.0,
+      "inventory": [
+        {
+          "count": 8,
+          "id": "food"
+        },
+        {
+          "count": 4,
+          "id": "water"
+        },
+        {
+          "count": 2,
+          "id": "materials"
+        },
+        {
+          "count": 3,
+          "id": "cloth"
+        },
+        {
+          "count": 3,
+          "id": "bandage"
+        },
+        {
+          "count": 4,
+          "id": "wood"
+        },
+        {
+          "count": 4,
+          "id": "metal"
+        },
+        {
+          "count": 2,
+          "id": "medicine"
+        }
+      ],
+      "level": 1,
+      "maxFatigue": 100.0,
+      "maxHp": 100.0,
+      "maxMental": 100.0,
+      "maxRadiation": 100.0,
+      "maxStamina": 100.0,
+      "mental": 100.0,
+      "money": 10,
+      "name": "阿兔",
+      "radiation": 0.0,
+      "stamina": 100.0,
+      "stats": {
+        "crafted": 1,
+        "gathered": 2,
+        "kills": 0,
+        "storiesRead": 0,
+        "trades": 1
+      },
+      "x": 1200.0,
+      "xp": 18,
+      "xpNext": 100,
+      "y": 600.0
+    },
+    "quests": {
+      "craft_01": {
+        "objectives": {
+          "craft_armor": 0,
+          "craft_tool": 0,
+          "craft_weapon": 0
+        },
+        "status": "locked"
+      },
+      "daily_01": {
+        "objectives": {
+          "collect": 3
+        },
+        "status": "active"
+      },
+      "epic_01": {
+        "objectives": {
+          "slay_behemoth": 0
+        },
+        "status": "locked"
+      },
+      "epic_02": {
+        "objectives": {
+          "enter_lab": 0,
+          "read_dawn": 0,
+          "slay_colossus": 0
+        },
+        "status": "locked"
+      },
+      "explore_01": {
+        "objectives": {
+          "collect_maps": 0,
+          "discover": 0
+        },
+        "status": "locked"
+      },
+      "main_01": {
+        "objectives": {
+          "collect": 3,
+          "craft": 1,
+          "explore_start": 1
+        },
+        "status": "active"
+      },
+      "main_02": {
+        "objectives": {
+          "build": 0,
+          "disc_safe": 0,
+          "store": 0
+        },
+        "status": "locked"
+      },
+      "main_03": {
+        "objectives": {
+          "meet": 0,
+          "quest": 0,
+          "trade": 0
+        },
+        "status": "locked"
+      },
+      "main_04": {
+        "objectives": {
+          "collect_notes": 0,
+          "find_lab": 0,
+          "talk_doctor": 0
+        },
+        "status": "locked"
+      },
+      "q_mod_beacon": {
+        "objectives": {
+          "mod_obj": 0
+        },
+        "status": "active"
+      },
+      "side_01": {
+        "objectives": {
+          "clear_weeds": 0,
+          "harvest_crops": 0,
+          "plant_crops": 0
+        },
+        "status": "active"
+      },
+      "side_02": {
+        "objectives": {
+          "collect_medicine": 0,
+          "deliver": 0,
+          "find_herbs": 0
+        },
+        "status": "locked"
+      },
+      "side_03": {
+        "objectives": {
+          "broadcast": 0,
+          "collect_parts": 0,
+          "meet_chen": 0
+        },
+        "status": "locked"
+      },
+      "side_04": {
+        "objectives": {
+          "collect_fish": 0,
+          "get_tips": 0,
+          "talk_hai": 0
+        },
+        "status": "locked"
+      }
+    },
+    "savedAt": 1797629925,
+    "settings": {
+      "audio": true,
+      "haptics": true
+    },
+    "story": {
+      "activeStoryId": "gen_2209887336",
+      "generated": [
+        {
+          "author": "剧情生成器",
+          "category": "生成剧情",
+          "chapterTitles": [
+            "开端",
+            "发展",
+            "支线",
+            "高潮",
+            "结局"
+          ],
+          "content": "【开端】\n清晨的空气里带着草木味。你醒来时，营地外传来久违的鸟鸣，仿佛旧世界只是做了一场很长的梦。\n\n【发展】\n夜里，营地的警报器突然响了两声，又归于沉寂。\n\n【支线】\n你在废墟里找到一张被雨水泡烂的地图，上面用红笔圈出了研究所的位置。\n\n【高潮】\n灰烬高地上，辐射结晶在暮色里泛着冷光。你意识到，真相就埋在那片发光的土地下面。\n\n【结局】\n虽然末日没有结束，但营地的灯又亮了一整夜。你相信明天会更好。\n\n",
+          "finished": true,
+          "id": "gen_2209887336",
+          "paragraphs": [
+            "清晨的空气里带着草木味。你醒来时，营地外传来久违的鸟鸣，仿佛旧世界只是做了一场很长的梦。",
+            "夜里，营地的警报器突然响了两声，又归于沉寂。",
+            "你在废墟里找到一张被雨水泡烂的地图，上面用红笔圈出了研究所的位置。",
+            "灰烬高地上，辐射结晶在暮色里泛着冷光。你意识到，真相就埋在那片发光的土地下面。",
+            "虽然末日没有结束，但营地的灯又亮了一整夜。你相信明天会更好。"
+          ],
+          "params": {
+            "brightness": 70,
+            "coherence": 80,
+            "goodness": 70,
+            "horror": "none",
+            "mode": "pre",
+            "richness": 60
+          },
+          "summary": "清晨的空气里带着草木味。你",
+          "title": "余烬余温"
+        }
+      ],
+      "read": [
+        "core_echo",
+        "core_whisper",
+        "river_pulse",
+        "word_gatherer"
+      ],
+      "submissions": [],
+      "unlocked": [
+        "core_echo",
+        "core_whisper",
+        "river_pulse",
+        "word_gatherer"
+      ]
+    },
+    "version": 2,
+    "world": {
+      "discovered": [
+        "north_forest",
+        "starting_area"
+      ],
+      "explored": [
+        "north_forest"
+      ],
+      "harvested": [
+        "18,18"
+      ],
+      "seed": "cpp-integration"
+    }
+  },
+  "signature": "cb616480"
+}

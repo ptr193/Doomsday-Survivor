@@ -1,0 +1,1701 @@
+package com.doomsdaysurvivor.mobile
+
+import android.content.Context
+import android.graphics.*
+import android.view.Choreographer
+import android.view.MotionEvent
+import android.view.View
+import com.doomsdaysurvivor.core.*
+import kotlin.math.*
+
+/**
+ * 手游表现层：横屏俯视角 2D（参考《阿瑞斯病毒》的触屏布局）
+ * 左虚拟摇杆 / 右攻击·互动·恢复按钮 / 底部功能栏 / 顶部 HUD / 抽屉面板
+ */
+class GameView(
+    context: Context,
+    files: Map<String, String>,
+    storage: SaveStorage,
+    private val host: GameHost,
+) : View(context) {
+
+    val game = Game()
+    private val bitmaps = BitmapStore(context.assets)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val hitList = ArrayList<Pair<RectF, () -> Unit>>()
+
+    private var vw = 1280
+    private var vh = 720
+    private var s = 1f
+    private var camX = 1200.0
+    private var camY = 1200.0
+    private var timeSec = 0.0
+    private var lastNs = 0L
+    private var running = false
+
+    // 触控
+    private var joyPointer = -1
+    private var joyCx = 0f
+    private var joyCy = 0f
+    private var joyR = 72f
+    private var axisX = 0f
+    private var axisY = 0f
+    private var tapPointer = -1
+    private var tapX = 0f
+    private var tapY = 0f
+    private var tapTime = 0L
+
+    // 界面状态
+    private var panelPage = 0
+    private var storyFilter = "all"
+    private var readingStoryId = ""
+    private var farmTab = 0
+    private var shopMode = ""
+    private var shopPage = 0
+    private var ngName = "幸存者"
+    private var ngSeed = ""
+    private var ngStoryMode = 0
+    private var ngStoryIndex = 0
+    private var ngParams = StoryParams()
+
+    private val tileCache = HashMap<String, Bitmap>()
+
+    companion object {
+        val COL_TEXT = 0xFFE8DFD0.toInt()
+        val COL_MUTED = 0xFFA89A86.toInt()
+        val COL_ACCENT = 0xFFE08A3C.toInt()
+        val COL_ACCENT2 = 0xFFFFB45E.toInt()
+        val COL_GOOD = 0xFF7DFFB0.toInt()
+        val COL_DANGER = 0xFFFF6B5C.toInt()
+        val COL_INFO = 0xFF7CC7E8.toInt()
+        val COL_STORY = 0xFFD9B3FF.toInt()
+        val COL_BG = 0xFF120F0C.toInt()
+    }
+
+    private val frameCallback: Choreographer.FrameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!running) return
+            val dt = if (lastNs == 0L) 0.016 else ((frameTimeNanos - lastNs) / 1e9).coerceIn(0.0, 0.05)
+            lastNs = frameTimeNanos
+            tick(dt)
+            invalidate()
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    init {
+        game.init(files, "saves", storage)
+        camX = game.player.x
+        camY = game.player.y
+        isFocusable = true
+    }
+
+    fun resume() {
+        if (running) return
+        running = true
+        lastNs = 0L
+        Choreographer.getInstance().postFrameCallback(frameCallback)
+    }
+
+    fun pause() {
+        running = false
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
+    }
+
+    private fun tick(dt: Double) {
+        timeSec += dt
+        if (game.state == GameState.PLAYING) {
+            val blocked = game.panel.isNotEmpty() || game.dialogue.active
+            if (!blocked) game.clock.update(dt)
+            game.update(dt, axisX, axisY, hypot(axisX.toDouble(), axisY.toDouble()) > 0.92)
+            if (game.state == GameState.PLAYING) {
+                val dx = game.player.x - camX
+                val dy = game.player.y - camY
+                if (hypot(dx, dy) > 900.0) {
+                    camX = game.player.x
+                    camY = game.player.y
+                } else {
+                    val k = 1.0 - exp(-dt * 6.0)
+                    camX += dx * k
+                    camY += dy * k
+                }
+            }
+        } else if (game.state == GameState.DEAD) {
+            game.update(dt, 0f, 0f, false)
+        }
+    }
+
+    // ===== 触控 =====
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val idx = event.actionIndex
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val x = event.x
+                val y = event.y
+                val canJoy = game.state == GameState.PLAYING && game.panel.isEmpty() && !game.dialogue.active
+                if (canJoy && x < vw * 0.36f && y > vh * 0.42f) {
+                    joyPointer = event.getPointerId(0)
+                    joyCx = 132f * s
+                    joyCy = vh - 150f * s
+                    joyR = 72f * s
+                    updateJoy(x, y)
+                } else {
+                    tapPointer = event.getPointerId(0)
+                    tapX = x
+                    tapY = y
+                    tapTime = System.currentTimeMillis()
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (joyPointer >= 0) {
+                    val pi = event.findPointerIndex(joyPointer)
+                    if (pi >= 0) updateJoy(event.getX(pi), event.getY(pi))
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                val id = event.getPointerId(idx)
+                if (id == joyPointer) {
+                    joyPointer = -1
+                    axisX = 0f
+                    axisY = 0f
+                } else if (id == tapPointer) {
+                    val dx = event.x - tapX
+                    val dy = event.y - tapY
+                    val dt = System.currentTimeMillis() - tapTime
+                    tapPointer = -1
+                    if (hypot(dx, dy) < 40f * s && dt < 700) handleTap(event.x, event.y)
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                joyPointer = -1
+                tapPointer = -1
+                axisX = 0f
+                axisY = 0f
+            }
+        }
+        return true
+    }
+
+    private fun updateJoy(x: Float, y: Float) {
+        var dx = x - joyCx
+        var dy = y - joyCy
+        val dist = hypot(dx, dy)
+        if (dist > joyR) {
+            dx = dx / dist * joyR
+            dy = dy / dist * joyR
+        }
+        val nx = dx / joyR
+        val ny = dy / joyR
+        if (hypot(nx, ny) < 0.18f) {
+            axisX = 0f
+            axisY = 0f
+        } else {
+            axisX = nx
+            axisY = ny
+        }
+    }
+
+    private fun handleTap(x: Float, y: Float) {
+        for (i in hitList.indices.reversed()) {
+            val (r, action) = hitList[i]
+            if (r.contains(x, y)) {
+                action()
+                return
+            }
+        }
+        if (game.state == GameState.PLAYING && game.panel.isEmpty() && !game.dialogue.active) {
+            val wx = x - vw / 2.0 + camX
+            val wy = y - vh / 2.0 + camY
+            game.setMoveTarget(wx, wy)
+        }
+    }
+
+    // ===== 绘制入口 =====
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        vw = width
+        vh = height
+        if (vw <= 0 || vh <= 0) return
+        s = min(vw / 1280f, vh / 720f).coerceIn(0.7f, 1.6f)
+        hitList.clear()
+
+        if (game.state == GameState.TITLE) {
+            drawTitle(canvas)
+        } else {
+            drawWorld(canvas)
+            drawHud(canvas)
+        }
+        if (game.dialogue.active) drawDialogue(canvas)
+        if (game.panel.isNotEmpty()) drawPanel(canvas)
+        drawToasts(canvas)
+        if (game.state == GameState.DEAD) drawDeath(canvas)
+    }
+
+    // ===== 基础绘制工具 =====
+    private fun setText(size: Float, color: Int, bold: Boolean = false) {
+        textPaint.textSize = size
+        textPaint.color = color
+        textPaint.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+    }
+
+    private fun textWidth(str: String, size: Float): Float {
+        textPaint.textSize = size
+        return textPaint.measureText(str)
+    }
+
+    private fun drawText(c: Canvas, str: String, x: Float, y: Float, size: Float, color: Int, bold: Boolean = false) {
+        setText(size, color, bold)
+        c.drawText(str, x, y + size * 0.82f, textPaint)
+    }
+
+    private fun drawTextCenter(c: Canvas, str: String, cx: Float, y: Float, size: Float, color: Int, bold: Boolean = false) {
+        setText(size, color, bold)
+        c.drawText(str, cx - textPaint.measureText(str) / 2f, y + size * 0.82f, textPaint)
+    }
+
+    private fun drawTextRight(c: Canvas, str: String, rightX: Float, y: Float, size: Float, color: Int, bold: Boolean = false) {
+        setText(size, color, bold)
+        c.drawText(str, rightX - textPaint.measureText(str), y + size * 0.82f, textPaint)
+    }
+
+    private fun wrap(str: String, maxWidth: Float, size: Float): List<String> {
+        textPaint.textSize = size
+        val lines = ArrayList<String>()
+        for (para in str.split("\n")) {
+            if (para.isEmpty()) { lines.add(""); continue }
+            var cur = StringBuilder()
+            for (ch in para) {
+                val test = cur.toString() + ch
+                if (textPaint.measureText(test) > maxWidth && cur.isNotEmpty()) {
+                    lines.add(cur.toString())
+                    cur = StringBuilder().append(ch)
+                } else {
+                    cur.append(ch)
+                }
+            }
+            if (cur.isNotEmpty()) lines.add(cur.toString())
+        }
+        return lines
+    }
+
+    private fun drawWrapped(c: Canvas, str: String, x: Float, y: Float, maxW: Float, size: Float, color: Int, lineH: Float = size * 1.55f, maxLines: Int = 999): Float {
+        val lines = wrap(str, maxW, size)
+        var yy = y
+        for (i in 0 until min(lines.size, maxLines)) {
+            drawText(c, lines[i], x, yy, size, color)
+            yy += lineH
+        }
+        return yy
+    }
+
+    private fun fillRound(c: Canvas, r: RectF, radius: Float, color: Int) {
+        paint.style = Paint.Style.FILL
+        paint.color = color
+        c.drawRoundRect(r, radius, radius, paint)
+    }
+
+    private fun strokeRound(c: Canvas, r: RectF, radius: Float, color: Int, width: Float = 1.2f) {
+        stroke.color = color
+        stroke.strokeWidth = width
+        c.drawRoundRect(r, radius, radius, stroke)
+    }
+
+    private fun panelBox(c: Canvas, r: RectF, fill: Int = 0xEE18130E.toInt(), border: Int = 0x60C49A62.toInt(), radius: Float = 12f * s) {
+        fillRound(c, r, radius, fill)
+        strokeRound(c, r, radius, border, 1.2f * s)
+    }
+
+    private fun hit(r: RectF, action: () -> Unit) {
+        hitList.add(r to action)
+    }
+
+    private fun button(c: Canvas, r: RectF, label: String, enabled: Boolean = true, primary: Boolean = false, fontSize: Float = 16f * s, onClick: (() -> Unit)? = null) {
+        fillRound(c, r, 9f * s, if (primary) 0xFFE79A45.toInt() else 0xEE1C1610.toInt())
+        strokeRound(c, r, 9f * s, if (primary) 0xFFFFC882.toInt() else 0x60C49A62.toInt(), 1.2f * s)
+        drawTextCenter(c, label, r.centerX(), r.top + (r.height() - fontSize) / 2f - 1f * s, fontSize, if (primary) 0xFF1A1109.toInt() else if (enabled) COL_TEXT else COL_MUTED, primary)
+        if (enabled && onClick != null) hit(r, onClick)
+    }
+
+    private fun circleButton(c: Canvas, cx: Float, cy: Float, radius: Float, label: String, fontSize: Float, fill: Int, border: Int, textColor: Int, onClick: () -> Unit) {
+        paint.style = Paint.Style.FILL
+        paint.color = fill
+        c.drawCircle(cx, cy, radius, paint)
+        stroke.color = border
+        stroke.strokeWidth = 2f * s
+        c.drawCircle(cx, cy, radius, stroke)
+        drawTextCenter(c, label, cx, cy - fontSize * 0.52f, fontSize, textColor, true)
+        hit(RectF(cx - radius, cy - radius, cx + radius, cy + radius), onClick)
+    }
+
+    private fun drawBar(c: Canvas, r: RectF, ratio: Float, color: Int) {
+        val rr = ratio.coerceIn(0f, 1f)
+        fillRound(c, r, r.height() / 2f, 0x80000000.toInt())
+        if (rr > 0f) {
+            val w = max(r.height(), r.width() * rr)
+            fillRound(c, RectF(r.left, r.top, r.left + w, r.bottom), r.height() / 2f, color)
+        }
+    }
+
+    private fun drawCover(c: Canvas, bmp: Bitmap?, dst: RectF, alpha: Int = 255) {
+        if (bmp == null) return
+        val scale = max(dst.width() / bmp.width, dst.height() / bmp.height)
+        val sw = dst.width() / scale
+        val sh = dst.height() / scale
+        val src = Rect(((bmp.width - sw) / 2f).toInt(), ((bmp.height - sh) / 2f).toInt(), ((bmp.width + sw) / 2f).toInt(), ((bmp.height + sh) / 2f).toInt())
+        paint.style = Paint.Style.FILL
+        paint.alpha = alpha
+        c.drawBitmap(bmp, src, dst, paint)
+        paint.alpha = 255
+    }
+
+    private fun parseColor(hex: String, fallback: Int = 0xFF6E785A.toInt()): Int {
+        if (hex.length < 7 || hex[0] != '#') return fallback
+        return try {
+            (0xFF000000.toInt()) or hex.substring(1, 7).toInt(16)
+        } catch (e: Exception) {
+            fallback
+        }
+    }
+
+    private fun tileFor(terrain: String): Bitmap {
+        tileCache[terrain]?.let { return it }
+        val def = game.data.terrains[terrain]
+        val base = parseColor(def?.color ?: "#6e785a")
+        val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.drawColor(base)
+        val texKey = when (terrain) {
+            "river", "coast", "swamp" -> "terrain_water"
+            "urban", "wasteland", "mountain" -> "terrain_ruins"
+            else -> "terrain_grass"
+        }
+        val tex = bitmaps.get(texKey)
+        if (tex != null) {
+            paint.style = Paint.Style.FILL
+            paint.alpha = 130
+            c.drawBitmap(tex, null, Rect(0, 0, 64, 64), paint)
+            paint.alpha = 255
+        }
+        tileCache[terrain] = bmp
+        return bmp
+    }
+
+    // ===== 世界渲染 =====
+    private fun drawWorld(c: Canvas) {
+        c.drawColor(COL_BG)
+        c.save()
+        c.translate(vw / 2f - camX.toFloat(), vh / 2f - camY.toFloat())
+
+        val T = World.TILE
+        val tx0 = floor((camX - vw / 2.0 - T) / T).toInt()
+        val tx1 = floor((camX + vw / 2.0 + T) / T).toInt()
+        val ty0 = floor((camY - vh / 2.0 - T) / T).toInt()
+        val ty1 = floor((camY + vh / 2.0 + T) / T).toInt()
+
+        for (ty in ty0..ty1) {
+            for (tx in tx0..tx1) {
+                val wx = tx * T
+                val wy = ty * T
+                if (wx < 0 || wy < 0 || wx >= World.WORLD_W || wy >= World.WORLD_H) {
+                    paint.style = Paint.Style.FILL
+                    paint.color = 0xFF0E0C0A.toInt()
+                    c.drawRect(wx.toFloat(), wy.toFloat(), (wx + T).toFloat(), (wy + T).toFloat(), paint)
+                    continue
+                }
+                val terrain = game.world.terrainAt(wx + T / 2, wy + T / 2, game.data)
+                val tile = tileFor(terrain)
+                paint.style = Paint.Style.FILL
+                paint.alpha = 255
+                c.drawBitmap(tile, wx.toFloat(), wy.toFloat(), paint)
+                if (terrain == "river" || terrain == "swamp") {
+                    val wave = sin(timeSec * 1.3 + tx * 0.7 + ty * 0.5) * 0.05
+                    paint.color = Color.argb((16 + wave * 120).toInt().coerceIn(0, 255), 140, 220, 220)
+                    c.drawRect(wx.toFloat(), wy.toFloat(), (wx + T).toFloat(), (wy + T).toFloat(), paint)
+                }
+            }
+        }
+
+        // 地点
+        val campTex = bitmaps.get("camp_shelter")
+        for ((id, loc) in game.world.locations) {
+            val lx = (loc.x * World.LOC_SCALE).toFloat()
+            val ly = (loc.y * World.LOC_SCALE).toFloat()
+            if (lx < camX - vw / 2 - 160 || lx > camX + vw / 2 + 160 || ly < camY - vh / 2 - 160 || ly > camY + vh / 2 + 160) continue
+            val known = game.world.discovered.contains(id)
+            val safe = id in setOf("starting_area", "survivor_camp", "abandoned_farm", "farmhouse", "trading_post")
+            if (known) {
+                if (safe && campTex != null) {
+                    drawCover(c, campTex, RectF(lx - 78, ly - 86, lx + 78, ly + 70))
+                } else {
+                    val col = parseColor(game.data.terrains[loc.terrain]?.color ?: "#786e64")
+                    fillRound(c, RectF(lx - 34, ly - 30, lx + 34, ly + 30), 6f * s, Color.rgb(Color.red(col) / 2, Color.green(col) / 2, Color.blue(col) / 2))
+                    strokeRound(c, RectF(lx - 34, ly - 30, lx + 34, ly + 30), 6f * s, 0xB4C8B48C.toInt(), 2f * s)
+                    paint.style = Paint.Style.FILL
+                    paint.color = 0xDCC8AA5A.toInt()
+                    c.drawRect(lx - 14, ly - 12, lx - 2, ly + 6, paint)
+                    c.drawRect(lx + 4, ly - 12, lx + 16, ly + 6, paint)
+                }
+            } else {
+                paint.style = Paint.Style.FILL
+                paint.color = 0xB43C3730.toInt()
+                c.drawCircle(lx, ly, 16f * s, paint)
+                drawTextCenter(c, "?", lx, ly - 12f * s, 20f * s, 0xC8C8BEA8.toInt(), true)
+            }
+            val label = if (known) loc.name else "未知区域"
+            val lw = textWidth(label, 14f * s) + 12f * s
+            fillRound(c, RectF(lx - lw / 2, ly + 64f * s, lx + lw / 2, ly + 86f * s), 6f * s, 0x8C000000.toInt())
+            drawTextCenter(c, label, lx, ly + 67f * s, 14f * s, if (known) COL_TEXT else COL_MUTED)
+        }
+
+        // 资源点
+        for (ty in ty0 - 1..ty1 + 1) {
+            for (tx in tx0 - 1..tx1 + 1) {
+                val node = game.world.nodeAt(tx, ty, game.data)
+                if (node.exists) drawNode(c, node)
+            }
+        }
+
+        // 野生动物
+        for (a in game.wildlife.animals) {
+            if (abs(a.x - camX) > vw / 2 + 100 || abs(a.y - camY) > vh / 2 + 100) continue
+            val x = a.x.toFloat()
+            val y = a.y.toFloat()
+            paint.style = Paint.Style.FILL
+            paint.color = 0x46000000
+            c.drawOval(RectF(x - 12, y + 4, x + 12, y + 16), paint)
+            paint.color = if (a.hitFlash > 0) Color.WHITE else 0xFFAA966E.toInt()
+            c.drawCircle(x, y, 10f * s, paint)
+            paint.color = 0xFF96825F.toInt()
+            c.drawCircle(x + cos(a.dir).toFloat() * 8f * s, y + sin(a.dir).toFloat() * 8f * s, 6f * s, paint)
+            drawTextCenter(c, a.name, x, y - 28f * s, 11f * s, 0xCCDCD2BE.toInt())
+        }
+
+        // 敌人
+        for (e in game.enemies.enemies) {
+            if (abs(e.x - camX) > vw / 2 + 120 || abs(e.y - camY) > vh / 2 + 120) continue
+            drawEnemy(c, e)
+        }
+
+        // NPC
+        for ((id, npc) in game.data.npcs) {
+            val loc = game.world.locations[npc.location] ?: continue
+            val nx = (loc.x * World.LOC_SCALE + 46).toFloat()
+            val ny = (loc.y * World.LOC_SCALE + 34).toFloat()
+            if (abs(nx - camX) > vw / 2 + 100 || abs(ny - camY) > vh / 2 + 100) continue
+            paint.style = Paint.Style.FILL
+            paint.color = 0x50000000
+            c.drawOval(RectF(nx - 13, ny + 6, nx + 13, ny + 18), paint)
+            paint.color = 0xFFB48A4A.toInt()
+            c.drawCircle(nx, ny, 12f * s, paint)
+            paint.color = 0xFF5F4526.toInt()
+            c.drawCircle(nx, ny - 9f * s, 9f * s, paint)
+            val glow = RadialGradient(nx + 13f * s, ny + 5f * s, 28f * s,
+                intArrayOf(0x88FFC85A.toInt(), 0x00FFC85A), null, Shader.TileMode.CLAMP)
+            paint.shader = glow
+            c.drawCircle(nx + 13f * s, ny + 5f * s, 28f * s, paint)
+            paint.shader = null
+            paint.color = 0xFFFFD27A.toInt()
+            c.drawCircle(nx + 13f * s, ny + 5f * s, 4f * s, paint)
+            drawTextCenter(c, npc.name, nx, ny + 20f * s, 12f * s, COL_ACCENT2)
+        }
+
+        // 玩家
+        drawPlayer(c)
+
+        // 飘字
+        for (f in game.floaters) {
+            val alpha = (f.life / f.maxLife).coerceIn(0.0, 1.0)
+            val col = when (f.kind) {
+                "dmg" -> Color.argb((alpha * 255).toInt(), 255, 208, 160)
+                "crit" -> Color.argb((alpha * 255).toInt(), 255, 230, 109)
+                "hurt" -> Color.argb((alpha * 255).toInt(), 255, 107, 107)
+                "levelup" -> Color.argb((alpha * 255).toInt(), 125, 255, 176)
+                else -> Color.argb((alpha * 255).toInt(), 232, 223, 208)
+            }
+            drawTextCenter(c, f.text, f.x.toFloat(), f.y.toFloat(), 16f * s, col, true)
+        }
+
+        // 互动提示
+        val near = game.nearestInteractable()
+        if (near.type != Interactable.NONE && game.state == GameState.PLAYING && game.panel.isEmpty() && !game.dialogue.active) {
+            val label = "互动：${near.label}"
+            val w = textWidth(label, 14f * s) + 18f * s
+            val rr = RectF(near.x.toFloat() - w / 2, near.y.toFloat() - 50f * s, near.x.toFloat() + w / 2, near.y.toFloat() - 24f * s)
+            fillRound(c, rr, 7f * s, 0xD2140F0A.toInt())
+            strokeRound(c, rr, 7f * s, 0x96FFD28C.toInt(), 1f * s)
+            drawTextCenter(c, label, near.x.toFloat(), near.y.toFloat() - 46f * s, 14f * s, 0xFFFFE6B8.toInt())
+        }
+
+        c.restore()
+
+        drawWeather(c)
+        val darkness = game.clock.darkness
+        if (darkness > 0.0) {
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb((darkness * 255).toInt(), 8, 10, 28)
+            c.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), paint)
+            val px = (game.player.x - camX + vw / 2.0).toFloat()
+            val py = (game.player.y - camY + vh / 2.0).toFloat()
+            val shader = RadialGradient(px, py, 300f * s,
+                intArrayOf(0x00080A1C, Color.argb((darkness * 220).toInt(), 8, 10, 28)), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
+            paint.shader = shader
+            c.drawCircle(px, py, 300f * s, paint)
+            paint.shader = null
+        }
+        if (game.player.hitFlash > 0.0) {
+            paint.color = Color.argb((game.player.hitFlash * 140).toInt(), 190, 30, 20)
+            c.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), paint)
+        }
+        if (game.player.hp < game.player.maxHp * 0.3 && game.state == GameState.PLAYING) {
+            val a = 0.18f + sin(timeSec * 4.0).toFloat() * 0.06f
+            paint.color = Color.argb((a * 255).toInt(), 160, 20, 20)
+            c.drawRect(0f, 0f, vw * 0.08f, vh.toFloat(), paint)
+            c.drawRect(vw * 0.92f, 0f, vw.toFloat(), vh.toFloat(), paint)
+        }
+    }
+
+    private fun drawNode(c: Canvas, node: ResourceNode) {
+        val x = node.x.toFloat()
+        val y = node.y.toFloat()
+        paint.style = Paint.Style.FILL
+        when (node.visual) {
+            "tree" -> {
+                paint.color = 0x3C000000
+                c.drawOval(RectF(x - 17, y + 4, x + 27, y + 22), paint)
+                paint.color = 0xFF4A3524.toInt()
+                c.drawRect(x - 4, y - 4, x + 4, y + 14, paint)
+                paint.color = 0xFF2F4A2B.toInt()
+                c.drawCircle(x - 9, y - 14, 14f * s, paint)
+                paint.color = 0xFF3C5E35.toInt()
+                c.drawCircle(x + 10, y - 12, 13f * s, paint)
+                paint.color = 0xFF4A7040.toInt()
+                c.drawCircle(x, y - 24, 15f * s, paint)
+            }
+            "rock" -> {
+                paint.color = 0x3C000000
+                c.drawOval(RectF(x - 12, y + 2, x + 18, y + 16), paint)
+                val path = Path()
+                path.moveTo(x - 14, y + 7); path.lineTo(x - 8, y - 10); path.lineTo(x + 5, y - 15)
+                path.lineTo(x + 15, y - 3); path.lineTo(x + 10, y + 9); path.close()
+                paint.color = 0xFF7C766C.toInt()
+                c.drawPath(path, paint)
+            }
+            "plant" -> {
+                paint.color = 0x32000000
+                c.drawOval(RectF(x - 13, y, x + 17, y + 14), paint)
+                paint.color = 0xFF37522F.toInt()
+                c.drawCircle(x, y - 2, 13f * s, paint)
+                paint.color = 0xFF48683C.toInt()
+                c.drawCircle(x - 6, y - 8, 8f * s, paint)
+                paint.color = 0xFFD2453F.toInt()
+                for (i in 0 until 4) {
+                    val a = i * 1.7 + node.tx
+                    c.drawCircle(x + cos(a).toFloat() * 8f * s, y - 2 + sin(a).toFloat() * 6f * s, 2.4f * s, paint)
+                }
+            }
+            "water" -> {
+                paint.color = 0x96327882.toInt()
+                c.drawCircle(x, y, 13f * s, paint)
+                paint.color = 0x786EC8D2.toInt()
+                c.drawCircle(x, y, 7f * s, paint)
+            }
+            "rubble" -> {
+                paint.color = 0xFF6F675C.toInt(); c.drawRect(x - 14, y - 3, x - 2, y + 7, paint)
+                paint.color = 0xFF857B6D.toInt(); c.drawRect(x + 2, y - 9, x + 16, y + 3, paint)
+                paint.color = 0xFF5A534A.toInt(); c.drawRect(x - 4, y - 14, x + 5, y - 5, paint)
+            }
+            else -> {
+                paint.color = 0xFF7A5A34.toInt(); c.drawRect(x - 12, y - 12, x + 12, y + 10, paint)
+                paint.color = 0xFFC8A15E.toInt(); c.drawRect(x - 3, y - 3, x + 3, y + 2, paint)
+            }
+        }
+    }
+
+    private fun entityColor(id: String): Int {
+        val h = NoiseUtil.hashString(id)
+        val r = 90 + (h and 0x7F)
+        val g = 70 + ((h shr 8) and 0x7F)
+        val b = 55 + ((h shr 16) and 0x7F)
+        return Color.rgb(r, g, b)
+    }
+
+    private fun drawEnemy(c: Canvas, e: EnemyInstance) {
+        val x = e.x.toFloat()
+        val y = e.y.toFloat()
+        val rad = e.radius.toFloat()
+        if (e.boss) {
+            val pulse = 0.5f + sin(timeSec * 3.0).toFloat() * 0.15f
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb((pulse * 80).toInt(), 200, 60, 50)
+            c.drawCircle(x, y, rad + 16f * s, paint)
+        }
+        paint.color = 0x50000000
+        c.drawOval(RectF(x - rad * 1.05f, y + rad * 0.2f, x + rad * 1.05f, y + rad * 1.2f), paint)
+        paint.color = if (e.hitFlash > 0) 0xFFFFF0E0.toInt() else entityColor(e.type)
+        c.drawCircle(x, y, rad, paint)
+        stroke.color = 0xB4140C0A.toInt(); stroke.strokeWidth = 2f * s
+        c.drawCircle(x, y, rad, stroke)
+        stroke.color = entityColor(e.type); stroke.strokeWidth = 3f * s
+        for (i in 0 until 7) {
+            val a = i / 7.0 * 6.2831853 + e.uid
+            c.drawLine(x + cos(a).toFloat() * (rad - 2), y + sin(a).toFloat() * (rad - 2),
+                x + cos(a).toFloat() * (rad + 6f * s), y + sin(a).toFloat() * (rad + 6f * s), stroke)
+        }
+        val ex = cos(e.dir).toFloat() * rad * 0.45f
+        val ey = sin(e.dir).toFloat() * rad * 0.45f
+        paint.color = if (e.boss) 0xFFFF4B3A.toInt() else 0xFFFFE66D.toInt()
+        c.drawCircle(x + ex - sin(e.dir).toFloat() * 5f * s, y + ey + cos(e.dir).toFloat() * 5f * s, 2.5f * s, paint)
+        c.drawCircle(x + ex + sin(e.dir).toFloat() * 5f * s, y + ey - cos(e.dir).toFloat() * 5f * s, 2.5f * s, paint)
+        if (e.hp < e.maxHp || e.aggro) {
+            val w = (if (e.boss) 64f else 34f) * s
+            paint.color = 0x8C000000.toInt()
+            c.drawRect(x - w / 2, y - rad - 14f * s, x + w / 2, y - rad - 14f * s + 5f * s, paint)
+            paint.color = if (e.boss) 0xFFFF6B35.toInt() else 0xFFE05A47.toInt()
+            c.drawRect(x - w / 2, y - rad - 14f * s, x - w / 2 + w * (e.hp / e.maxHp).toFloat().coerceIn(0f, 1f), y - rad - 14f * s + 5f * s, paint)
+            if (e.boss || e.level >= 4) {
+                drawTextCenter(c, "${e.name} Lv.${e.level}", x, y - rad - 30f * s, 12f * s, 0xFFFFE6C8.toInt())
+            }
+        }
+    }
+
+    private fun drawPlayer(c: Canvas) {
+        val p = game.player
+        val x = p.x.toFloat()
+        val y = p.y.toFloat()
+        val bob = if (p.moving) sin(p.walkPhase).toFloat() * 2f * s else 0f
+        paint.style = Paint.Style.FILL
+        paint.color = 0x5A000000
+        c.drawOval(RectF(x - 16f * s, y + 6f * s, x + 16f * s, y + 22f * s), paint)
+        if (p.attackTimer > 0.0) {
+            val alpha = (p.attackTimer / 0.22 * 200).toInt().coerceIn(0, 255)
+            val deg = Math.toDegrees(p.dir).toFloat()
+            paint.color = Color.argb((alpha * 0.55).toInt(), 255, 226, 160)
+            c.drawArc(RectF(x - 62f * s, y - 62f * s, x + 62f * s, y + 62f * s), deg - 60f, 120f, true, paint)
+            stroke.color = Color.argb(alpha, 255, 226, 160)
+            stroke.strokeWidth = 5f * s
+            c.drawArc(RectF(x - 62f * s, y - 62f * s, x + 62f * s, y + 62f * s), deg - 60f, 120f, false, stroke)
+        }
+        val bx = x - cos(p.dir).toFloat() * 12f * s
+        val by = y - sin(p.dir).toFloat() * 12f * s + 2f * s
+        paint.color = 0xFF4E3B2A.toInt()
+        c.drawCircle(bx, by, 10f * s, paint)
+        paint.color = if (p.hitFlash > 0) 0xFFB2543F.toInt() else 0xFF6D5038.toInt()
+        c.drawCircle(x, y + bob, 15f * s, paint)
+        stroke.color = 0xFF3A2A1D.toInt(); stroke.strokeWidth = 2f * s
+        c.drawCircle(x, y + bob, 15f * s, stroke)
+        val hx = x + cos(p.dir).toFloat() * 6f * s
+        val hy = y + sin(p.dir).toFloat() * 6f * s + bob
+        paint.color = 0xFF3C2C20.toInt()
+        c.drawCircle(hx, hy, 9f * s, paint)
+        paint.color = 0xFFD8B08C.toInt()
+        c.drawCircle(hx + cos(p.dir).toFloat() * 3f * s, hy + sin(p.dir).toFloat() * 3f * s, 4.5f * s, paint)
+        stroke.color = 0xA6FFE6AA.toInt(); stroke.strokeWidth = 2f * s
+        c.drawLine(x + cos(p.dir).toFloat() * 17f * s, y + sin(p.dir).toFloat() * 17f * s,
+            x + cos(p.dir).toFloat() * 24f * s, y + sin(p.dir).toFloat() * 24f * s, stroke)
+        drawTextCenter(c, p.name, x, y - 36f * s, 12f * s, 0xDCE8DFD0.toInt())
+    }
+
+    private fun drawWeather(c: Canvas) {
+        val t = timeSec.toFloat()
+        when (game.weather) {
+            "rain" -> {
+                stroke.color = 0x5AAAD2DC.toInt(); stroke.strokeWidth = 1.5f * s
+                for (i in 0 until 110) {
+                    val x = (i * 173f + t * 420f) % (vw + 60f) - 30f
+                    val y = (i * 97f + t * 760f) % (vh + 60f) - 30f
+                    c.drawLine(x, y, x - 6f * s, y + 18f * s, stroke)
+                }
+            }
+            "snow" -> {
+                paint.style = Paint.Style.FILL
+                paint.color = 0xBEEBF2FF.toInt()
+                for (i in 0 until 90) {
+                    val x = (i * 211f + sin(t + i).toFloat() * 26f + t * 36f) % vw
+                    val y = (i * 137f + t * 80f) % vh
+                    c.drawCircle(x, y, (1.6f + (i % 3) * 0.5f) * s, paint)
+                }
+            }
+            "radstorm" -> {
+                paint.color = 0x1278B43C
+                c.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), paint)
+                paint.color = 0x8CA0E65A.toInt()
+                for (i in 0 until 60) {
+                    val x = (i * 197f + t * 110f) % vw
+                    val y = (i * 89f + sin(t * 2 + i).toFloat() * 26f + t * 140f) % vh
+                    c.drawCircle(x, y, 1.8f * s, paint)
+                }
+            }
+            "fog" -> {
+                for (i in 0 until 4) {
+                    val x = (i * 180f + t * 16f) % (vw + 200f) - 100f
+                    val y = (i * 230f + t * 8f) % (vh + 200f) - 100f
+                    val shader = RadialGradient(x, y, 200f * s, intArrayOf(0x28C8CDC3, 0x00C8CDC3), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
+                    paint.shader = shader
+                    paint.color = Color.WHITE
+                    c.drawCircle(x, y, 200f * s, paint)
+                    paint.shader = null
+                }
+            }
+        }
+    }
+
+    // ===== HUD =====
+    private fun drawHud(c: Canvas) {
+        val p = game.player
+        // 顶部信息
+        val chip1 = "第 ${game.clock.day} 天 · ${game.clock.season} · ${game.clock.format()} · ${game.clock.phase}"
+        val terrainId = game.world.terrainAt(p.x, p.y, game.data)
+        val terrainName = game.data.terrains[terrainId]?.name ?: terrainId
+        val chip2 = "${World.weatherName(game.weather)} · ${game.temperature}°C"
+        val cx = vw / 2f
+        val cy = 10f * s
+        var chipX = cx - (310f + 160f + 100f) * s / 2f
+        chipX = drawChip(c, chipX, cy, chip1)
+        chipX = drawChip(c, chipX, cy, chip2)
+        drawChip(c, chipX, cy, terrainName)
+
+        // 左上状态卡
+        val card = RectF(12f * s, 50f * s, 332f * s, 210f * s)
+        panelBox(c, card)
+        val portrait = bitmaps.get("player_portrait")
+        val pr = RectF(card.left + 10f * s, card.top + 10f * s, card.left + 78f * s, card.top + 78f * s)
+        if (portrait != null) drawCover(c, portrait, pr) else { paint.color = 0xFF32281E.toInt(); c.drawRect(pr, paint) }
+        strokeRound(c, pr, 8f * s, 0x60C49A62.toInt(), 1f * s)
+        val vx = pr.right + 10f * s
+        drawText(c, p.name, vx, card.top + 10f * s, 15f * s, COL_TEXT)
+        drawTextRight(c, "Lv.${p.level}", card.right - 12f * s, card.top + 10f * s, 14f * s, COL_ACCENT2)
+        val barX = card.left + 96f * s
+        val barW = card.width() - 96f * s - 60f * s
+        val rows = listOf(
+            Triple("生命", p.hp / p.maxHp, 0xFFFF6B5C.toInt()),
+            Triple("体力", p.stamina / p.maxStamina, 0xFFFFE066.toInt()),
+            Triple("精神", p.mental / p.maxMental, 0xFF7CC7E8.toInt()),
+            Triple("疲劳", p.fatigue / p.maxFatigue, 0xFFE09A4A.toInt()),
+            Triple("辐射", p.radiation / p.maxRadiation, 0xFFA4E05A.toInt()),
+        )
+        for (i in rows.indices) {
+            val y = card.top + 36f * s + i * 19f * s
+            drawText(c, rows[i].first, barX, y - 2f * s, 11f * s, COL_MUTED)
+            drawBar(c, RectF(barX + 34f * s, y + 4f * s, barX + 34f * s + barW, y + 12f * s), rows[i].second.toFloat(), rows[i].third)
+            drawTextRight(c, rows[i].second.let { (it * (if (i == 0) p.maxHp else if (i == 1) p.maxStamina else if (i == 2) p.maxMental else if (i == 3) p.maxFatigue else p.maxRadiation)).toInt().toString() }, card.right - 12f * s, y - 2f * s, 10f * s, COL_MUTED)
+        }
+        val exY = card.bottom - 26f * s
+        drawText(c, "经验", card.left + 12f * s, exY, 11f * s, COL_MUTED)
+        drawBar(c, RectF(card.left + 46f * s, exY + 4f * s, card.left + 166f * s, exY + 10f * s), (p.xp.toFloat() / max(1, p.xpNext)), 0xFFC79BFF.toInt())
+        drawText(c, "${p.xp}/${p.xpNext}", card.left + 172f * s, exY, 10f * s, COL_MUTED)
+        drawTextRight(c, "金币 ${p.money}", card.right - 12f * s, exY, 11f * s, COL_ACCENT2)
+
+        // 右上任务
+        val qcard = RectF(vw - 292f * s, 50f * s, vw - 12f * s, 206f * s)
+        panelBox(c, qcard)
+        drawText(c, "当前任务", qcard.left + 12f * s, qcard.top + 10f * s, 13f * s, COL_ACCENT2)
+        var qy = qcard.top + 32f * s
+        var shown = 0
+        for ((id, q) in game.data.quests) {
+            val st = game.quests.states[id] ?: continue
+            if (st.status == "locked" || st.status == "claimed") continue
+            drawText(c, q.name + if (st.status == "ready") " · 可领取" else "", qcard.left + 12f * s, qy, 12f * s, if (st.status == "ready") COL_GOOD else COL_TEXT, true)
+            qy += 17f * s
+            for (o in q.objectives) {
+                val cur = game.quests.progress(id, o.id)
+                val lines = wrap("· ${o.description} ($cur/${o.required})", qcard.width() - 30f * s, 11f * s)
+                for (line in lines) {
+                    drawText(c, line, qcard.left + 18f * s, qy, 11f * s, COL_MUTED)
+                    qy += 14f * s
+                    if (qy > qcard.bottom - 12f * s) break
+                }
+            }
+            qy += 4f * s
+            if (++shown >= 2 || qy > qcard.bottom - 14f * s) break
+        }
+
+        // 底部导航
+        val navLabels = listOf("背包" to "inventory", "制作" to "crafting", "任务" to "quests", "故事" to "storybook", "地图" to "map", "农田" to "farm", "菜单" to "menu")
+        val bw = 84f * s
+        val bh = 32f * s
+        val gap = 6f * s
+        val totalW = (bw + gap) * navLabels.size - gap
+        var bx = (vw - totalW) / 2f
+        val by = vh - 42f * s
+        for ((label, panel) in navLabels) {
+            button(c, RectF(bx, by, bx + bw, by + bh), label, true, false, 13f * s) {
+                openPanel(panel)
+            }
+            bx += bw + gap
+        }
+        drawTextCenter(c, "左下摇杆移动 · 点击地面行走 · 右下按钮操作", vw / 2f, vh - 66f * s, 11f * s, 0x99A89A86.toInt())
+
+        // 虚拟摇杆
+        joyCx = 132f * s
+        joyCy = vh - 150f * s
+        joyR = 72f * s
+        paint.style = Paint.Style.FILL
+        paint.color = 0xB0201810.toInt()
+        c.drawCircle(joyCx, joyCy, joyR, paint)
+        stroke.color = 0x52C49A62.toInt(); stroke.strokeWidth = 2f * s
+        c.drawCircle(joyCx, joyCy, joyR, stroke)
+        stroke.color = 0x3CC49A62.toInt(); stroke.strokeWidth = 1f * s
+        c.drawCircle(joyCx, joyCy, joyR * 0.62f, stroke)
+        val kx = joyCx + axisX * joyR
+        val ky = joyCy + axisY * joyR
+        paint.color = 0xFFC07A3C.toInt()
+        c.drawCircle(kx, ky, 26f * s, paint)
+        stroke.color = 0x8CFFDCAA.toInt(); stroke.strokeWidth = 2f * s
+        c.drawCircle(kx, ky, 26f * s, stroke)
+
+        // 动作按钮
+        val attackX = vw - 96f * s
+        val attackY = vh - 122f * s
+        circleButton(c, attackX, attackY, 50f * s, "攻击", 17f * s, 0xFFC9722C.toInt(), 0xFFFF9E5A.toInt(), 0xFF1C1008.toInt()) {
+            game.attackAutoAim()
+        }
+        circleButton(c, vw - 188f * s, vh - 78f * s, 34f * s, "互动", 13f * s, 0xF22A2018.toInt(), 0x73C49A62.toInt(), COL_TEXT) {
+            game.interact()
+        }
+        circleButton(c, vw - 94f * s, vh - 232f * s, 32f * s, "恢复", 12f * s, 0xF22A2018.toInt(), 0x73C49A62.toInt(), COL_TEXT) {
+            game.quickHeal()
+        }
+    }
+
+    private fun drawChip(c: Canvas, x: Float, y: Float, text: String): Float {
+        val w = textWidth(text, 13f * s) + 24f * s
+        val rr = RectF(x, y, x + w, y + 28f * s)
+        fillRound(c, rr, 14f * s, 0xEB18130E.toInt())
+        strokeRound(c, rr, 14f * s, 0x60C49A62.toInt(), 1f * s)
+        drawTextCenter(c, text, x + w / 2f, y + 6f * s, 13f * s, COL_TEXT)
+        return x + w + 8f * s
+    }
+
+    private fun drawToasts(c: Canvas) {
+        var y = 216f * s
+        for (t in game.toasts) {
+            val alpha = (t.life / 0.6).coerceIn(0.0, 1.0).toFloat()
+            val w = textWidth(t.message, 14f * s) + 26f * s
+            val x = vw / 2f - w / 2f
+            fillRound(c, RectF(x, y, x + w, y + 30f * s), 9f * s, Color.argb((230 * alpha).toInt(), 20, 16, 12))
+            val border = when (t.kind) {
+                "good" -> COL_GOOD; "danger" -> COL_DANGER; "story" -> COL_STORY; "info" -> COL_INFO; else -> COL_ACCENT
+            }
+            paint.color = Color.argb((255 * alpha).toInt(), Color.red(border), Color.green(border), Color.blue(border))
+            c.drawRect(x, y, x + 3f * s, y + 30f * s, paint)
+            drawText(c, t.message, x + 14f * s, y + 7f * s, 14f * s, Color.argb((255 * alpha).toInt(), 232, 223, 208))
+            y += 36f * s
+        }
+    }
+
+    // ===== 标题 =====
+    private fun drawTitle(c: Canvas) {
+        drawCover(c, bitmaps.get("title_bg"), RectF(0f, 0f, vw.toFloat(), vh.toFloat()))
+        val shade = LinearGradient(0f, 0f, 0f, vh.toFloat(), intArrayOf(0x550A0705, 0xD80A0705.toInt()), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
+        paint.shader = shade
+        paint.style = Paint.Style.FILL
+        paint.color = Color.WHITE
+        c.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), paint)
+        paint.shader = null
+        val left = vw * 0.08f
+        val top = vh * 0.20f
+        val badge = RectF(left, top - 44f * s, left + 280f * s, top - 14f * s)
+        fillRound(c, badge, 15f * s, 0xAA140E09.toInt())
+        strokeRound(c, badge, 15f * s, 0x78FFB45E.toInt(), 1f * s)
+        drawTextCenter(c, "v2.0.0 · 俯视角 2D 手游", badge.centerX(), badge.top + 6f * s, 12f * s, COL_ACCENT2)
+        drawText(c, "末日生存者", left, top, 72f * s, 0xFFF4EAD8.toInt(), true)
+        drawText(c, "红色黎明之后，活下去。", left + 4f * s, top + 90f * s, 20f * s, 0xFFD5C4AB.toInt())
+
+        val bw = 260f * s
+        val bh = 44f * s
+        val gap = 10f * s
+        var by = top + 142f * s
+        button(c, RectF(left, by, left + bw, by + bh), "新游戏", true, true, 19f * s) { openPanel("newgame") }
+        by += bh + gap
+        val hasSave = game.saves.list().any { it.exists }
+        button(c, RectF(left, by, left + bw, by + bh), if (hasSave) "继续游戏" else "继续游戏（无存档）", hasSave, false, 18f * s) { openPanel("saves") }
+        by += bh + gap
+        button(c, RectF(left, by, left + bw, by + bh), "故事书", true, false, 18f * s) { openPanel("storybook") }
+        by += bh + gap
+        button(c, RectF(left, by, left + bw, by + bh), "MOD 管理", true, false, 18f * s) { openPanel("mods") }
+        by += bh + gap
+        button(c, RectF(left, by, left + bw, by + bh), "操作说明", true, false, 18f * s) { openPanel("help") }
+        drawText(c, "Kotlin 手游独立工程 · 横屏触屏 GUI · 素材由 Seedream 生成", left, vh - 30f * s, 12f * s, 0x8CE8DFD0.toInt())
+    }
+
+    // ===== 面板 =====
+    private fun openPanel(name: String) {
+        game.panel = name
+        panelPage = 0
+        farmTab = 0
+        shopMode = ""
+        shopPage = 0
+        if (name == "storybook") {
+            storyFilter = "all"
+            readingStoryId = ""
+        }
+        if (name == "newgame") {
+            ngName = "幸存者"
+            ngSeed = ""
+            ngStoryMode = 0
+            ngStoryIndex = 0
+            ngParams = StoryParams()
+        }
+    }
+
+    private fun closePanel() {
+        game.panel = ""
+        panelPage = 0
+    }
+
+    private fun panelTitle(id: String): String = when (id) {
+        "newgame" -> "新游戏"
+        "saves" -> "存档"
+        "inventory" -> "背包"
+        "crafting" -> "制作"
+        "quests" -> "任务"
+        "storybook" -> "故事书"
+        "map" -> "世界地图"
+        "mods" -> "MOD 管理"
+        "farm" -> "农田管理"
+        "menu" -> "游戏菜单"
+        "help" -> "操作说明"
+        else -> id
+    }
+
+    private fun drawPanel(c: Canvas) {
+        hit(RectF(0f, 0f, vw.toFloat(), vh.toFloat())) {}
+        paint.style = Paint.Style.FILL
+        paint.color = 0xB8060504.toInt()
+        c.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), paint)
+        val mw = min(1020f * s, vw - 40f * s)
+        val mh = min(680f * s, vh - 24f * s)
+        val modal = RectF((vw - mw) / 2f, (vh - mh) / 2f, (vw + mw) / 2f, (vh + mh) / 2f)
+        panelBox(c, modal, 0xFC201811.toInt(), 0x66C49A62.toInt(), 16f * s)
+        drawText(c, panelTitle(game.panel), modal.left + 22f * s, modal.top + 14f * s, 22f * s, COL_ACCENT2, true)
+        val closeR = RectF(modal.right - 50f * s, modal.top + 10f * s, modal.right - 14f * s, modal.top + 46f * s)
+        button(c, closeR, "×", fontSize = 24f * s) { closePanel() }
+        paint.color = 0x60C49A62.toInt()
+        c.drawRect(modal.left + 20f * s, modal.top + 54f * s, modal.right - 20f * s, modal.top + 55f * s, paint)
+        val body = RectF(modal.left + 22f * s, modal.top + 64f * s, modal.right - 22f * s, modal.bottom - 14f * s)
+        when (game.panel) {
+            "newgame" -> panelNewGame(c, body)
+            "saves" -> panelSaves(c, body)
+            "inventory" -> panelInventory(c, body)
+            "crafting" -> panelCrafting(c, body)
+            "quests" -> panelQuests(c, body)
+            "storybook" -> panelStorybook(c, body)
+            "map" -> panelMap(c, body)
+            "mods" -> panelMods(c, body)
+            "farm" -> panelFarm(c, body)
+            "menu" -> panelMenu(c, body)
+            "help" -> panelHelp(c, body)
+        }
+    }
+
+    private fun panelNewGame(c: Canvas, body: RectF) {
+        var x = body.left
+        var y = body.top + 4f * s
+        val w = body.width()
+        val rowH = 34f * s
+        drawText(c, "幸存者名字", x, y + 8f * s, 13f * s, COL_MUTED)
+        panelBox(c, RectF(x + 110f * s, y, x + 360f * s, y + rowH), 0xDC0C0A08.toInt(), 0x60C49A62.toInt(), 8f * s)
+        drawText(c, ngName, x + 120f * s, y + 7f * s, 15f * s, COL_TEXT)
+        button(c, RectF(x + 370f * s, y, x + 450f * s, y + rowH), "改名", fontSize = 13f * s) {
+            host.requestText("幸存者名字", ngName, false) { ngName = it.ifBlank { "幸存者" } }
+        }
+        y += rowH + 12f * s
+        drawText(c, "世界种子（留空随机）", x, y + 8f * s, 13f * s, COL_MUTED)
+        panelBox(c, RectF(x + 150f * s, y, x + 400f * s, y + rowH), 0xDC0C0A08.toInt(), 0x60C49A62.toInt(), 8f * s)
+        drawText(c, ngSeed.ifEmpty { "随机生成" }, x + 160f * s, y + 7f * s, 15f * s, if (ngSeed.isEmpty()) COL_MUTED else COL_TEXT)
+        button(c, RectF(x + 410f * s, y, x + 500f * s, y + rowH), "改种子", fontSize = 13f * s) {
+            host.requestText("世界种子", ngSeed, false) { ngSeed = it.trim() }
+        }
+        button(c, RectF(x + 510f * s, y, x + 610f * s, y + rowH), "随机种子", fontSize = 13f * s) {
+            ngSeed = (System.currentTimeMillis() % 1000000000L).toString()
+        }
+        y += rowH + 16f * s
+
+        drawText(c, "剧情来源", x, y + 8f * s, 13f * s, COL_MUTED)
+        button(c, RectF(x + 100f * s, y, x + 280f * s, y + rowH), "从已有剧情集抽取", ngStoryMode == 0, ngStoryMode == 0, 13f * s) { ngStoryMode = 0 }
+        button(c, RectF(x + 290f * s, y, x + 470f * s, y + rowH), "使用剧情生成器", ngStoryMode == 1, ngStoryMode == 1, 13f * s) { ngStoryMode = 1 }
+        y += rowH + 14f * s
+
+        if (ngStoryMode == 0) {
+            val pool = game.story.official + game.story.modStories
+            if (ngStoryIndex >= pool.size) ngStoryIndex = 0
+            val sel = pool.getOrNull(ngStoryIndex)
+            drawText(c, "选择已有剧情", x, y + 8f * s, 13f * s, COL_MUTED)
+            button(c, RectF(x + 110f * s, y, x + 144f * s, y + rowH), "<", ngStoryIndex > 0) { ngStoryIndex = max(0, ngStoryIndex - 1) }
+            panelBox(c, RectF(x + 152f * s, y, x + 520f * s, y + rowH), 0xDC0C0A08.toInt(), 0x60C49A62.toInt(), 8f * s)
+            drawTextCenter(c, sel?.let { "${it.title}（${it.category}）" } ?: "暂无", x + 336f * s, y + 8f * s, 13f * s, COL_TEXT)
+            button(c, RectF(x + 528f * s, y, x + 562f * s, y + rowH), ">", ngStoryIndex + 1 < pool.size) { ngStoryIndex = min(pool.size - 1, ngStoryIndex + 1) }
+            y += rowH + 12f * s
+            if (sel != null) {
+                y = drawWrapped(c, sel.summary, x, y, w - 20f * s, 12f * s, COL_MUTED, 18f * s, 2) + 10f * s
+            }
+        } else {
+            drawText(c, "写作模式", x, y + 8f * s, 13f * s, COL_MUTED)
+            button(c, RectF(x + 100f * s, y, x + 260f * s, y + rowH), "事前生成型", ngParams.mode == "pre", ngParams.mode == "pre", 13f * s) { ngParams.mode = "pre" }
+            button(c, RectF(x + 270f * s, y, x + 430f * s, y + rowH), "实时续写型", ngParams.mode == "live", ngParams.mode == "live", 13f * s) { ngParams.mode = "live" }
+            y += rowH + 8f * s
+            drawText(c, "恐怖元素", x, y + 8f * s, 13f * s, COL_MUTED)
+            val hLabels = listOf("无" to "none", "局部" to "partial", "贯穿全文" to "full")
+            for (i in hLabels.indices) {
+                val bx = x + 100f * s + i * 116f * s
+                button(c, RectF(bx, y, bx + 106f * s, y + rowH), hLabels[i].first, ngParams.horror == hLabels[i].second, ngParams.horror == hLabels[i].second, 13f * s) { ngParams.horror = hLabels[i].second }
+            }
+            y += rowH + 10f * s
+            y = stepper(c, x, y, "好坏程度", ngParams.goodness) { ngParams.goodness = it }
+            y = stepper(c, x, y, "明暗程度", ngParams.brightness) { ngParams.brightness = it }
+            y = stepper(c, x, y, "内容丰富度", ngParams.richness) { ngParams.richness = it }
+            y = stepper(c, x, y, "适应走向", ngParams.coherence) { ngParams.coherence = it }
+            button(c, RectF(x, y, x + 140f * s, y + rowH), "随机参数", fontSize = 13f * s) {
+                ngParams = StoryGenerator.randomParams((System.currentTimeMillis() % 100000).toInt())
+            }
+            y += rowH + 12f * s
+        }
+        val btnY = min(y, body.bottom - 46f * s)
+        button(c, RectF(body.right - 300f * s, btnY, body.right - 160f * s, btnY + 40f * s), "取消", fontSize = 15f * s) { closePanel() }
+        button(c, RectF(body.right - 148f * s, btnY, body.right, btnY + 40f * s), "进入废土", true, true, 15f * s) {
+            var storyId = ""
+            if (ngStoryMode == 0) {
+                val pool = game.story.official + game.story.modStories
+                if (pool.isNotEmpty()) storyId = pool[ngStoryIndex % pool.size].id
+            }
+            closePanel()
+            game.newGame(ngName, ngSeed, if (ngStoryMode == 1) "generate" else "existing", ngParams, storyId)
+            camX = game.player.x
+            camY = game.player.y
+        }
+    }
+
+    private fun stepper(c: Canvas, x: Float, y: Float, label: String, value: Int, onChange: (Int) -> Unit): Float {
+        val rowH = 32f * s
+        drawText(c, label, x, y + 7f * s, 13f * s, COL_MUTED)
+        val minus = RectF(x + 110f * s, y, x + 140f * s, y + rowH)
+        val plus = RectF(x + 420f * s, y, x + 450f * s, y + rowH)
+        button(c, minus, "-", value > 0, fontSize = 16f * s) { onChange(max(0, value - 5)) }
+        button(c, plus, "+", value < 100, fontSize = 16f * s) { onChange(min(100, value + 5)) }
+        drawBar(c, RectF(minus.right + 6f * s, y + 12f * s, plus.left - 36f * s, y + 20f * s), value / 100f, COL_ACCENT)
+        drawTextRight(c, value.toString(), plus.left - 8f * s, y + 7f * s, 14f * s, COL_ACCENT2)
+        return y + rowH + 6f * s
+    }
+
+    private fun panelSaves(c: Canvas, body: RectF) {
+        var y = body.top + 4f * s
+        val inGame = game.state == GameState.PLAYING || game.state == GameState.DEAD
+        for (slot in game.saves.list()) {
+            val card = RectF(body.left, y, body.right, y + 76f * s)
+            panelBox(c, card, 0xA014100C.toInt(), 0x60C49A62.toInt(), 10f * s)
+            if (slot.exists) {
+                val name = Json.str(slot.meta, "name", "幸存者")
+                val lv = Json.int(slot.meta, "level", 1)
+                val day = Json.int(slot.meta, "day", 1)
+                val story = Json.str(slot.meta, "storyTitle")
+                val seed = Json.str(slot.meta, "seed")
+                drawText(c, "$name · Lv.$lv · 第 $day 天", body.left + 14f * s, y + 10f * s, 15f * s, COL_TEXT)
+                drawText(c, "《$story》 · 种子 $seed", body.left + 14f * s, y + 36f * s, 12f * s, COL_MUTED)
+            } else {
+                drawText(c, if (slot.slot == "auto") "自动存档" else "存档槽位 ${slot.slot}", body.left + 14f * s, y + 10f * s, 15f * s, COL_TEXT)
+                drawText(c, "空存档", body.left + 14f * s, y + 36f * s, 12f * s, COL_MUTED)
+            }
+            var bx = body.right - 300f * s
+            if (slot.exists) {
+                button(c, RectF(bx, y + 20f * s, bx + 88f * s, y + 54f * s), "读取", fontSize = 13f * s) {
+                    closePanel()
+                    if (game.load(slot.slot)) {
+                        camX = game.player.x
+                        camY = game.player.y
+                    }
+                }
+            }
+            bx += 96f * s
+            if (inGame && slot.slot != "auto") {
+                button(c, RectF(bx, y + 20f * s, bx + 88f * s, y + 54f * s), "保存", fontSize = 13f * s) { game.save(slot.slot) }
+            }
+            bx += 96f * s
+            if (slot.exists) {
+                button(c, RectF(bx, y + 20f * s, bx + 88f * s, y + 54f * s), "删除", fontSize = 13f * s) { game.saves.remove(slot.slot) }
+            }
+            y += 86f * s
+        }
+        drawWrapped(c, "存档采用与 C++ 端相同的 JSON 格式（saves/slot_*.json），可直接在电脑与手机之间复制读取。", body.left, y + 6f * s, body.width() - 20f * s, 12f * s, COL_MUTED, 18f * s, 2)
+    }
+
+    private fun panelInventory(c: Canvas, body: RectF) {
+        val p = game.player
+        val leftW = body.width() * 0.62f
+        val rx = body.left + leftW + 18f * s
+        val rw = body.width() - leftW - 18f * s
+        // 右侧状态
+        panelBox(c, RectF(rx, body.top, body.right, body.bottom), 0x9614100C.toInt(), 0x60C49A62.toInt(), 10f * s)
+        var ry = body.top + 10f * s
+        drawText(c, "角色状态", rx + 12f * s, ry, 14f * s, COL_ACCENT2, true)
+        ry += 24f * s
+        fun kv(k: String, v: String) {
+            drawText(c, k, rx + 12f * s, ry, 12f * s, COL_MUTED)
+            drawTextRight(c, v, rx + rw - 12f * s, ry, 12f * s, COL_TEXT)
+            ry += 21f * s
+        }
+        kv("等级 / 经验", "Lv.${p.level}  ${p.xp}/${p.xpNext}")
+        kv("金币", p.money.toString())
+        kv("负重", "${p.weight(game.data).toInt()} / ${p.capacity(game.data).toInt()}")
+        kv("攻击力", p.attackPower(game.data).toInt().toString())
+        kv("防御力", p.defense(game.data).toInt().toString())
+        kv("力量 / 敏捷", "${p.attr("strength")} / ${p.attr("agility")}")
+        kv("智力 / 耐力 / 幸运", "${p.attr("intelligence")} / ${p.attr("endurance")} / ${p.attr("luck")}")
+        kv("击败 / 采集 / 制作", "${p.stats["kills"] ?: 0} / ${p.stats["gathered"] ?: 0} / ${p.stats["crafted"] ?: 0}")
+        ry += 4f * s
+        drawText(c, "装备", rx + 12f * s, ry, 13f * s, COL_ACCENT2, true)
+        ry += 20f * s
+        val slots = listOf("weapon" to "武器", "head" to "头部", "chest" to "胸甲", "legs" to "腿部", "backpack" to "背包", "accessory1" to "饰品1", "accessory2" to "饰品2")
+        for ((slot, label) in slots) {
+            val id = p.equipment[slot] ?: ""
+            val name = if (id.isNotEmpty()) game.data.items[id]?.name ?: id else "空"
+            kv(label, name)
+        }
+
+        // 左侧物品分页
+        val pageSize = 7
+        val pages = max(1, (p.inventory.size + pageSize - 1) / pageSize)
+        panelPage = panelPage.coerceIn(0, pages - 1)
+        drawText(c, "背包物品 ${p.inventory.sumOf { it.count }} 件  (${panelPage + 1}/$pages)", body.left, body.top, 14f * s, COL_ACCENT2, true)
+        var y = body.top + 28f * s
+        val start = panelPage * pageSize
+        for (i in start until min(start + pageSize, p.inventory.size)) {
+            val e = p.inventory[i]
+            val item = game.data.items[e.id] ?: continue
+            val card = RectF(body.left, y, body.left + leftW, y + 66f * s)
+            panelBox(c, card, 0x9614100C.toInt(), 0x60C49A62.toInt(), 9f * s)
+            val glyph = RectF(body.left + 8f * s, y + 10f * s, body.left + 50f * s, y + 52f * s)
+            fillRound(c, glyph, 8f * s, 0xFF3D2F20.toInt())
+            drawTextCenter(c, item.name.take(2), glyph.centerX(), glyph.top + 12f * s, 15f * s, COL_ACCENT2, true)
+            drawText(c, "${item.name} ×${e.count}", body.left + 60f * s, y + 7f * s, 14f * s, COL_TEXT, true)
+            drawText(c, "${item.type} · 重量 ${(item.weight * 10).toInt() / 10.0} · ${item.description.take(18)}", body.left + 60f * s, y + 30f * s, 11f * s, COL_MUTED)
+            val equippable = item.equipSlot.isNotEmpty() || item.type in setOf("weapon", "armor", "helmet", "backpack")
+            val usable = !equippable && (item.healthRestore > 0 || item.staminaRestore > 0 || item.mentalRestore > 0 || item.specialEffect == "reduce_radiation")
+            val ax = body.left + leftW - 152f * s
+            if (usable) button(c, RectF(ax, y + 16f * s, ax + 66f * s, y + 50f * s), "使用", fontSize = 12f * s) { game.useItem(e.id) }
+            if (equippable) button(c, RectF(ax + 74f * s, y + 16f * s, ax + 140f * s, y + 50f * s), "装备", fontSize = 12f * s) { game.equipItem(e.id) }
+            y += 72f * s
+        }
+        if (p.inventory.isEmpty()) drawText(c, "背包是空的", body.left, y, 14f * s, COL_MUTED)
+        if (pages > 1) {
+            button(c, RectF(body.left, body.bottom - 36f * s, body.left + 90f * s, body.bottom), "上一页", panelPage > 0, fontSize = 13f * s) { panelPage-- }
+            button(c, RectF(body.left + 100f * s, body.bottom - 36f * s, body.left + 190f * s, body.bottom), "下一页", panelPage + 1 < pages, fontSize = 13f * s) { panelPage++ }
+        }
+    }
+
+    private fun panelCrafting(c: Canvas, body: RectF) {
+        val p = game.player
+        val recipes = game.data.recipes.values.toList()
+        val pageSize = 6
+        val pages = max(1, (recipes.size + pageSize - 1) / pageSize)
+        panelPage = panelPage.coerceIn(0, pages - 1)
+        var y = body.top + 2f * s
+        val start = panelPage * pageSize
+        for (i in start until min(start + pageSize, recipes.size)) {
+            val r = recipes[i]
+            val card = RectF(body.left, y, body.right, y + 82f * s)
+            panelBox(c, card, 0x9614100C.toInt(), 0x60C49A62.toInt(), 9f * s)
+            drawText(c, r.name, body.left + 12f * s, y + 8f * s, 15f * s, COL_TEXT, true)
+            drawText(c, r.description, body.left + 150f * s, y + 10f * s, 12f * s, COL_MUTED)
+            var mx = body.left + 12f * s
+            var can = true
+            for ((mat, need) in r.materials) {
+                val have = p.countItem(mat)
+                if (have < need) can = false
+                val mname = game.data.items[mat]?.name ?: mat
+                val tag = "$mname $have/$need"
+                val tw = textWidth(tag, 11f * s) + 16f * s
+                val tr = RectF(mx, y + 40f * s, mx + tw, y + 64f * s)
+                fillRound(c, tr, 12f * s, 0xC814100C.toInt())
+                strokeRound(c, tr, 12f * s, if (have >= need) 0x707DFFB0 else 0x70FF6B5C, 1f * s)
+                drawText(c, tag, mx + 8f * s, y + 45f * s, 11f * s, if (have >= need) COL_GOOD else COL_DANGER)
+                mx += tw + 6f * s
+            }
+            button(c, RectF(body.right - 96f * s, y + 22f * s, body.right - 12f * s, y + 58f * s), "制作", can, can, 13f * s) { game.craft(r.id) }
+            y += 90f * s
+        }
+        if (pages > 1) {
+            button(c, RectF(body.left, body.bottom - 36f * s, body.left + 90f * s, body.bottom), "上一页", panelPage > 0, fontSize = 13f * s) { panelPage-- }
+            button(c, RectF(body.left + 100f * s, body.bottom - 36f * s, body.left + 190f * s, body.bottom), "下一页", panelPage + 1 < pages, fontSize = 13f * s) { panelPage++ }
+        }
+    }
+
+    private fun panelQuests(c: Canvas, body: RectF) {
+        val quests = game.data.quests.values.filter { (game.quests.states[it.id]?.status ?: "locked") != "locked" }
+        val pageSize = 4
+        val pages = max(1, (quests.size + pageSize - 1) / pageSize)
+        panelPage = panelPage.coerceIn(0, pages - 1)
+        var y = body.top + 2f * s
+        val start = panelPage * pageSize
+        for (i in start until min(start + pageSize, quests.size)) {
+            val q = quests[i]
+            val st = game.quests.states[q.id] ?: continue
+            val card = RectF(body.left, y, body.right, y + 96f * s)
+            panelBox(c, card, 0x9614100C.toInt(), 0x60C49A62.toInt(), 9f * s)
+            val titleColor = when (st.status) { "ready" -> COL_GOOD; "claimed" -> COL_MUTED; else -> COL_TEXT }
+            drawText(c, "${q.name}  [${q.category}]", body.left + 12f * s, y + 8f * s, 15f * s, titleColor, true)
+            drawText(c, q.description, body.left + 12f * s, y + 30f * s, 11f * s, COL_MUTED)
+            var ox = body.left + 12f * s
+            for (o in q.objectives) {
+                val cur = game.quests.progress(q.id, o.id)
+                val t = "${o.description} $cur/${o.required}"
+                drawText(c, t, ox, y + 52f * s, 11f * s, if (cur >= o.required) COL_GOOD else COL_ACCENT2)
+                ox += textWidth(t, 11f * s) + 14f * s
+            }
+            drawText(c, "奖励：经验 ${q.rewardExp} · 金币 ${q.rewardMoney}", body.left + 12f * s, y + 72f * s, 11f * s, COL_MUTED)
+            if (st.status == "ready") {
+                button(c, RectF(body.right - 100f * s, y + 28f * s, body.right - 12f * s, y + 64f * s), "领取", true, true, 13f * s) { game.claimQuest(q.id) }
+            } else if (st.status == "claimed") {
+                drawTextRight(c, "已完成", body.right - 14f * s, y + 36f * s, 13f * s, COL_MUTED)
+            }
+            y += 104f * s
+        }
+        if (pages > 1) {
+            button(c, RectF(body.left, body.bottom - 36f * s, body.left + 90f * s, body.bottom), "上一页", panelPage > 0, fontSize = 13f * s) { panelPage-- }
+            button(c, RectF(body.left + 100f * s, body.bottom - 36f * s, body.left + 190f * s, body.bottom), "下一页", panelPage + 1 < pages, fontSize = 13f * s) { panelPage++ }
+        }
+    }
+
+    private fun storyKind(s: StoryDef): String = when {
+        s.sourceMod.isNotEmpty() || s.category == "MOD故事" -> "mod"
+        s.generated || s.id.startsWith("gen_") -> "generated"
+        s.id.startsWith("sub_") -> "submission"
+        else -> "official"
+    }
+
+    private fun panelStorybook(c: Canvas, body: RectF) {
+        val leftW = body.width() * 0.44f
+        val rx = body.left + leftW + 16f * s
+        val rw = body.width() - leftW - 16f * s
+        val tabs = listOf("all" to "全部", "official" to "官方", "generated" to "生成", "submission" to "投稿", "mod" to "MOD")
+        var tx = body.left
+        for ((key, label) in tabs) {
+            button(c, RectF(tx, body.top, tx + 88f * s, body.top + 30f * s), label, true, storyFilter == key, 12f * s) {
+                storyFilter = key; panelPage = 0; readingStoryId = ""
+            }
+            tx += 94f * s
+        }
+        val all = game.story.all().filter { storyFilter == "all" || storyKind(it) == storyFilter }
+        val pageSize = 5
+        val pages = max(1, (all.size + pageSize - 1) / pageSize)
+        panelPage = panelPage.coerceIn(0, pages - 1)
+        var ly = body.top + 40f * s
+        val start = panelPage * pageSize
+        for (i in start until min(start + pageSize, all.size)) {
+            val st = all[i]
+            val active = readingStoryId == st.id
+            val card = RectF(body.left, ly, body.left + leftW, ly + 66f * s)
+            panelBox(c, card, if (active) 0xBE36281A.toInt() else 0x9614100C.toInt(), if (active) COL_ACCENT else 0x60C49A62.toInt(), 9f * s)
+            drawText(c, st.title, body.left + 10f * s, ly + 6f * s, 14f * s, COL_TEXT, true)
+            drawText(c, "${st.category} · ${st.author}", body.left + 10f * s, ly + 27f * s, 11f * s, COL_MUTED)
+            drawText(c, st.summary.take(28), body.left + 10f * s, ly + 45f * s, 11f * s, COL_MUTED)
+            hit(card) {
+                readingStoryId = st.id
+                if (game.state == GameState.PLAYING) game.readStory(st.id)
+            }
+            ly += 72f * s
+        }
+        if (pages > 1) {
+            button(c, RectF(body.left, body.top + 40f * s + 5 * 72f * s, body.left + 80f * s, body.top + 40f * s + 5 * 72f * s + 28f * s), "上页", panelPage > 0, fontSize = 12f * s) { panelPage-- }
+            button(c, RectF(body.left + 88f * s, body.top + 40f * s + 5 * 72f * s, body.left + 168f * s, body.top + 40f * s + 5 * 72f * s + 28f * s), "下页", panelPage + 1 < pages, fontSize = 12f * s) { panelPage++ }
+        }
+        // 阅读器
+        val reader = RectF(rx, body.top + 40f * s, body.right, body.bottom - 44f * s)
+        panelBox(c, reader, 0xB414100C.toInt(), 0x60C49A62.toInt(), 10f * s)
+        val story = if (readingStoryId.isEmpty()) null else game.story.find(readingStoryId)
+        if (story != null) {
+            drawCover(c, bitmaps.get("storybook_cover"), RectF(reader.left + 10f * s, reader.top + 10f * s, reader.right - 10f * s, reader.top + 90f * s), 220)
+            var ry = reader.top + 102f * s
+            drawText(c, story.title, reader.left + 12f * s, ry, 18f * s, COL_TEXT, true)
+            ry += 26f * s
+            drawText(c, "${story.category} · ${story.author} · ${if (story.finished) "已完结" else "连载中"}", reader.left + 12f * s, ry, 11f * s, COL_MUTED)
+            ry += 22f * s
+            val maxLines = ((reader.bottom - ry - 44f * s) / (18f * s)).toInt().coerceAtLeast(1)
+            drawWrapped(c, story.content, reader.left + 12f * s, ry, rw - 24f * s, 12f * s, COL_TEXT, 18f * s, maxLines)
+            if (story.id == game.story.activeStoryId && !story.finished && story.generated) {
+                button(c, RectF(reader.left + 12f * s, reader.bottom - 38f * s, reader.left + 140f * s, reader.bottom - 8f * s), "续写下一章", true, true, 12f * s) {
+                    if (game.continueStory()) {
+                        game.toast("剧情已续写新章节", "story")
+                    }
+                }
+            }
+        } else {
+            var ry = reader.top + 12f * s
+            drawText(c, "废土书馆", reader.left + 12f * s, ry, 18f * s, COL_TEXT, true)
+            ry += 30f * s
+            drawWrapped(c, "游戏内独立书馆：收录官方世界观小说、剧情生成器产出的存档剧情、玩家投稿的二创作品与 MOD 故事。点击左侧任意故事开始阅读。", reader.left + 12f * s, ry, rw - 24f * s, 12f * s, COL_MUTED, 20f * s, 5)
+        }
+        // 投稿按钮
+        button(c, RectF(body.left, body.bottom - 38f * s, body.left + 190f * s, body.bottom), "投稿二创小说", true, false, 13f * s) {
+            host.requestText("投稿标题", "", false) { title ->
+                host.requestText("作者署名", "匿名幸存者", false) { author ->
+                    host.requestText("正文（至少 10 个字，可换行）", "", true) { content ->
+                        val res = game.submitStory(title, author, content)
+                        if (res != null) {
+                            storyFilter = "submission"
+                            readingStoryId = res.id
+                            panelPage = 0
+                            game.toast("投稿已收录，创作基金 +1", "good")
+                        } else {
+                            game.toast("标题不能为空且正文至少 10 个字", "danger")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun panelMap(c: Canvas, body: RectF) {
+        val mapSize = min(body.height() - 20f * s, body.width() * 0.6f)
+        val mapRect = RectF(body.left, body.top + 4f * s, body.left + mapSize, body.top + 4f * s + mapSize)
+        fillRound(c, mapRect, 8f * s, 0xFF120E0A.toInt())
+        strokeRound(c, mapRect, 8f * s, 0x60C49A62.toInt(), 1f * s)
+        val scale = mapSize / World.WORLD_W.toFloat()
+        val step = 4
+        var ty = 0
+        while (ty < (World.WORLD_H / World.TILE).toInt()) {
+            var tx = 0
+            while (tx < (World.WORLD_W / World.TILE).toInt()) {
+                val cx = tx * World.TILE + World.TILE / 2
+                val cy = ty * World.TILE + World.TILE / 2
+                val terrain = game.world.terrainAt(cx, cy, game.data)
+                val col = parseColor(game.data.terrains[terrain]?.color ?: "#555555")
+                paint.color = col
+                paint.style = Paint.Style.FILL
+                c.drawRect(mapRect.left + (cx * scale).toFloat(), mapRect.top + (cy * scale).toFloat(),
+                    mapRect.left + ((cx + World.TILE * step) * scale).toFloat(), mapRect.top + ((cy + World.TILE * step) * scale).toFloat(), paint)
+                tx += step
+            }
+            ty += step
+        }
+        for ((id, loc) in game.world.locations) {
+            val lx = mapRect.left + (loc.x * World.LOC_SCALE * scale).toFloat()
+            val ly = mapRect.top + (loc.y * World.LOC_SCALE * scale).toFloat()
+            val known = game.world.discovered.contains(id)
+            paint.color = if (known) (if (id == "starting_area") COL_GOOD else if (id == "research_lab") COL_DANGER else COL_ACCENT2) else 0xB4786E64.toInt()
+            c.drawCircle(lx, ly, if (known) 5f * s else 3f * s, paint)
+            if (known) drawTextCenter(c, loc.name, lx, ly - 18f * s, 9.5f * s, COL_TEXT)
+        }
+        val px = mapRect.left + (game.player.x * scale).toFloat()
+        val py = mapRect.top + (game.player.y * scale).toFloat()
+        paint.color = Color.WHITE
+        c.drawCircle(px, py, 5f * s, paint)
+        stroke.color = COL_ACCENT; stroke.strokeWidth = 2f * s
+        c.drawCircle(px, py, 6f * s, stroke)
+
+        val rx = mapRect.right + 18f * s
+        val rw = body.right - rx
+        panelBox(c, RectF(rx, body.top + 4f * s, body.right, body.top + 300f * s), 0x9614100C.toInt(), 0x60C49A62.toInt(), 10f * s)
+        var ry = body.top + 16f * s
+        drawText(c, "位置信息", rx + 12f * s, ry, 14f * s, COL_ACCENT2, true)
+        ry += 24f * s
+        fun kv(k: String, v: String) {
+            drawText(c, k, rx + 12f * s, ry, 12f * s, COL_MUTED)
+            drawTextRight(c, v, rx + rw - 12f * s, ry, 12f * s, COL_TEXT)
+            ry += 21f * s
+        }
+        val ptx = (game.player.x / World.TILE).toInt()
+        val pty = (game.player.y / World.TILE).toInt()
+        kv("坐标", "($ptx, $pty)")
+        val tid = game.world.terrainAt(game.player.x, game.player.y, game.data)
+        kv("当前地形", game.data.terrains[tid]?.name ?: tid)
+        kv("世界种子", game.world.seedText)
+        kv("季节 / 天气", "${game.clock.season} · ${World.weatherName(game.weather)}")
+        kv("已发现地点", "${game.world.discovered.size} / ${game.world.locations.size}")
+        ry += 6f * s
+        drawText(c, "地标距离", rx + 12f * s, ry, 13f * s, COL_ACCENT2, true)
+        ry += 20f * s
+        for ((id, loc) in game.world.locations) {
+            if (!game.world.discovered.contains(id)) continue
+            val d = hypot(loc.x * World.LOC_SCALE - game.player.x, loc.y * World.LOC_SCALE - game.player.y) / World.TILE
+            drawText(c, loc.name, rx + 12f * s, ry, 11f * s, COL_MUTED)
+            drawTextRight(c, "${d.toInt()} 格", rx + rw - 12f * s, ry, 11f * s, COL_TEXT)
+            ry += 18f * s
+            if (ry > body.top + 290f * s) break
+        }
+        var lx = body.left
+        var ly = mapRect.bottom + 12f * s
+        for ((id, t) in game.data.terrains) {
+            paint.color = parseColor(t.color)
+            c.drawRect(lx, ly + 3f * s, lx + 12f * s, ly + 15f * s, paint)
+            drawText(c, t.name, lx + 18f * s, ly, 11f * s, COL_MUTED)
+            lx += textWidth(t.name, 11f * s) + 30f * s
+            if (lx > body.right - 100f * s) { lx = body.left; ly += 22f * s }
+        }
+    }
+
+    private fun panelMods(c: Canvas, body: RectF) {
+        var y = body.top + 2f * s
+        y = drawWrapped(c, "MOD 为 JSON 数据包，放在 assets/mods/ 并在 index.json 登记即可加载；支持追加物品、配方、故事、任务。", body.left, y, body.width() - 20f * s, 12f * s, COL_MUTED, 18f * s, 2) + 10f * s
+        val mods = game.mods.mods
+        val pageSize = 4
+        val pages = max(1, (mods.size + pageSize - 1) / pageSize)
+        panelPage = panelPage.coerceIn(0, pages - 1)
+        val start = panelPage * pageSize
+        for (i in start until min(start + pageSize, mods.size)) {
+            val m = mods[i]
+            val card = RectF(body.left, y, body.right, y + 80f * s)
+            panelBox(c, card, 0x9614100C.toInt(), 0x60C49A62.toInt(), 9f * s)
+            drawText(c, "${m.name}  v${m.version} · ${m.author} · ${if (m.official) "官方" else "玩家导入"}", body.left + 12f * s, y + 8f * s, 14f * s, COL_TEXT, true)
+            drawText(c, m.description, body.left + 12f * s, y + 32f * s, 12f * s, COL_MUTED)
+            drawText(c, "ID: ${m.id}", body.left + 12f * s, y + 54f * s, 11f * s, COL_ACCENT2)
+            button(c, RectF(body.right - 110f * s, y + 22f * s, body.right - 14f * s, y + 58f * s), if (m.enabled) "停用" else "启用", true, !m.enabled, 13f * s) {
+                game.mods.toggle(m.id)
+                game.applyModsAtTitle()
+            }
+            y += 88f * s
+        }
+        if (mods.isEmpty()) drawText(c, "暂无已加载的 MOD", body.left, y, 14f * s, COL_MUTED)
+        if (pages > 1) {
+            button(c, RectF(body.left, body.bottom - 40f * s, body.left + 90f * s, body.bottom - 6f * s), "上一页", panelPage > 0, fontSize = 13f * s) { panelPage-- }
+            button(c, RectF(body.left + 100f * s, body.bottom - 40f * s, body.left + 190f * s, body.bottom - 6f * s), "下一页", panelPage + 1 < pages, fontSize = 13f * s) { panelPage++ }
+        }
+        button(c, RectF(body.right - 190f * s, body.bottom - 40f * s, body.right, body.bottom - 6f * s), "导入 MOD JSON", true, false, 13f * s) {
+            host.requestText("粘贴 MOD JSON", "", true) { text ->
+                if (game.mods.importFromText(text)) {
+                    game.applyModsAtTitle()
+                    game.toast("MOD 导入成功", "good")
+                } else {
+                    game.toast("导入失败：JSON 格式错误或缺少 id/name", "danger")
+                }
+            }
+        }
+    }
+
+    private fun panelFarm(c: Canvas, body: RectF) {
+        button(c, RectF(body.left, body.top, body.left + 100f * s, body.top + 32f * s), "地块", farmTab == 0, farmTab == 0, 13f * s) { farmTab = 0; panelPage = 0 }
+        button(c, RectF(body.left + 108f * s, body.top, body.left + 208f * s, body.top + 32f * s), "种植", farmTab == 1, farmTab == 1, 13f * s) { farmTab = 1; panelPage = 0 }
+        var y = body.top + 44f * s
+        if (farmTab == 0) {
+            val plots = game.farm.plots
+            val pageSize = 4
+            val pages = max(1, (plots.size + pageSize - 1) / pageSize)
+            panelPage = panelPage.coerceIn(0, pages - 1)
+            if (plots.isEmpty()) drawText(c, "还没有开垦农田，切换到「种植」选择作物。", body.left, y, 13f * s, COL_MUTED)
+            val start = panelPage * pageSize
+            for (i in start until min(start + pageSize, plots.size)) {
+                val p = plots[i]
+                val crop = game.data.crops[p.cropId]
+                val card = RectF(body.left, y, body.right, y + 68f * s)
+                panelBox(c, card, 0x9614100C.toInt(), 0x60C49A62.toInt(), 9f * s)
+                drawText(c, "${crop?.name ?: p.cropId}  阶段 ${p.stage}/${crop?.growthStages ?: 4} ${if (p.watered) "· 已浇水" else "· 缺水"}${if (p.weeds > 0) " · 杂草 ${p.weeds}" else ""}", body.left + 12f * s, y + 8f * s, 13f * s, COL_TEXT, true)
+                drawText(c, "地块 #${p.id} · ${p.locationId}", body.left + 12f * s, y + 32f * s, 11f * s, COL_MUTED)
+                val bx = body.right - 310f * s
+                button(c, RectF(bx, y + 16f * s, bx + 78f * s, y + 52f * s), "浇水", !p.watered, fontSize = 12f * s) { game.waterPlot(p.id) }
+                button(c, RectF(bx + 86f * s, y + 16f * s, bx + 164f * s, y + 52f * s), "除草", p.weeds > 0, fontSize = 12f * s) { game.removeWeedsAt(p.id) }
+                val can = game.farm.canHarvest(p.id, game.data)
+                button(c, RectF(bx + 172f * s, y + 16f * s, bx + 250f * s, y + 52f * s), "收获", can, can, 12f * s) { game.harvestPlot(p.id) }
+                y += 76f * s
+            }
+            if (pages > 1) {
+                button(c, RectF(body.left, body.bottom - 36f * s, body.left + 90f * s, body.bottom), "上一页", panelPage > 0, fontSize = 13f * s) { panelPage-- }
+                button(c, RectF(body.left + 100f * s, body.bottom - 36f * s, body.left + 190f * s, body.bottom), "下一页", panelPage + 1 < pages, fontSize = 13f * s) { panelPage++ }
+            }
+        } else {
+            val crops = game.data.crops.values.toList()
+            val pageSize = 5
+            val pages = max(1, (crops.size + pageSize - 1) / pageSize)
+            panelPage = panelPage.coerceIn(0, pages - 1)
+            val start = panelPage * pageSize
+            for (i in start until min(start + pageSize, crops.size)) {
+                val crop = crops[i]
+                val card = RectF(body.left, y, body.right, y + 68f * s)
+                panelBox(c, card, 0x9614100C.toInt(), 0x60C49A62.toInt(), 9f * s)
+                drawText(c, "${crop.name} · ${crop.type}", body.left + 12f * s, y + 8f * s, 13f * s, COL_TEXT, true)
+                drawText(c, "${crop.description} · 种子 ${crop.seedCost} 金 · 每阶段 ${crop.growthDaysPerStage} 天", body.left + 12f * s, y + 32f * s, 11f * s, COL_MUTED)
+                button(c, RectF(body.right - 100f * s, y + 16f * s, body.right - 14f * s, y + 52f * s), "种植", game.player.money >= crop.seedCost, fontSize = 12f * s) {
+                    game.plantCrop(crop.id, game.player.currentLocation)
+                }
+                y += 76f * s
+            }
+            if (pages > 1) {
+                button(c, RectF(body.left, body.bottom - 36f * s, body.left + 90f * s, body.bottom), "上一页", panelPage > 0, fontSize = 13f * s) { panelPage-- }
+                button(c, RectF(body.left + 100f * s, body.bottom - 36f * s, body.left + 190f * s, body.bottom), "下一页", panelPage + 1 < pages, fontSize = 13f * s) { panelPage++ }
+            }
+        }
+    }
+
+    private fun panelMenu(c: Canvas, body: RectF) {
+        val half = body.width() * 0.46f
+        panelBox(c, RectF(body.left, body.top, body.left + half, body.top + 300f * s), 0x9614100C.toInt(), 0x60C49A62.toInt(), 10f * s)
+        var ly = body.top + 12f * s
+        drawText(c, "当前进度", body.left + 12f * s, ly, 14f * s, COL_ACCENT2, true)
+        ly += 26f * s
+        fun kv(k: String, v: String) {
+            drawText(c, k, body.left + 12f * s, ly, 12f * s, COL_MUTED)
+            drawTextRight(c, v, body.left + half - 12f * s, ly, 12f * s, COL_TEXT)
+            ly += 21f * s
+        }
+        kv("幸存者", "${game.player.name} · Lv.${game.player.level}")
+        kv("时间", "第 ${game.clock.day} 天 · ${game.clock.format()} · ${game.clock.season}")
+        kv("天气", "${World.weatherName(game.weather)} · ${game.temperature}°C")
+        kv("世界种子", game.world.seedText)
+        kv("当前剧情", game.story.active()?.title ?: "无")
+        kv("音效", if (game.settings["audio"] == true) "开启" else "关闭")
+        kv("击败敌人", (game.player.stats["kills"] ?: 0).toString())
+        val bx = body.left + half + 18f * s
+        val bw = body.width() - half - 18f * s
+        var by = body.top
+        val bh = 34f * s
+        val gap = 7f * s
+        button(c, RectF(bx, by, bx + bw, by + bh), "继续游戏", true, true, 14f * s) { closePanel() }
+        by += bh + gap
+        button(c, RectF(bx, by, bx + bw, by + bh), "保存到槽位 1", fontSize = 13f * s) { game.save("1") }
+        by += bh + gap
+        button(c, RectF(bx, by, bx + bw, by + bh), "保存到槽位 2", fontSize = 13f * s) { game.save("2") }
+        by += bh + gap
+        button(c, RectF(bx, by, bx + bw, by + bh), "保存到槽位 3", fontSize = 13f * s) { game.save("3") }
+        by += bh + gap
+        button(c, RectF(bx, by, bx + bw, by + bh), "读取存档", fontSize = 13f * s) { openPanel("saves") }
+        by += bh + gap
+        button(c, RectF(bx, by, bx + bw, by + bh), "故事书", fontSize = 13f * s) { openPanel("storybook") }
+        by += bh + gap
+        button(c, RectF(bx, by, bx + bw, by + bh), "MOD 管理", fontSize = 13f * s) { openPanel("mods") }
+        by += bh + gap
+        button(c, RectF(bx, by, bx + bw, by + bh), "音效：${if (game.settings["audio"] == true) "开" else "关"}", fontSize = 13f * s) {
+            game.settings["audio"] = !(game.settings["audio"] ?: true)
+        }
+        by += bh + gap
+        button(c, RectF(bx, by, bx + bw, by + bh), "保存并返回标题", fontSize = 13f * s) {
+            closePanel()
+            game.returnToTitle()
+        }
+    }
+
+    private fun panelHelp(c: Canvas, body: RectF) {
+        val text = "操作：左下虚拟摇杆移动（推到底自动冲刺）；点击地面自动行走；右下「攻击」自动朝向最近敌人、「互动」采集/交谈/探索/休息、「恢复」快捷使用物品；底部栏打开背包/制作/任务/故事/地图/农田/菜单。\n\n" +
+            "玩法循环：探索地点 → 采集资源 → 制作武器/护甲/药品 → 击败变异生物与 BOSS → 完成任务领取奖励 → 回营地休息保存。\n\n" +
+            "世界：每个存档由种子生成独立地图，柏林噪音决定地形、天气、温度与资源；地形与资源来自原版全部内容（90 件物品、22 种敌人、30 个配方、13 个任务、15 个 NPC、9 种地形、11 种作物、11 种野生动物、16 篇官方故事）。\n\n" +
+            "特色系统：故事书（官方故事 / 剧情生成器 / 玩家投稿 / MOD 故事）；剧情生成器支持事前生成与实时续写，可调好坏、明暗、丰富度、恐怖元素、适应走向；MOD 为 JSON 数据包，导入即用。\n\n" +
+            "存档：自动存档 + 3 个手动槽位，JSON 格式与 C++ 端完全一致，可互相拷贝读取。"
+        drawWrapped(c, text, body.left, body.top + 4f * s, body.width() - 20f * s, 13f * s, COL_TEXT, 22f * s)
+    }
+
+    // ===== 对话 =====
+    private fun drawDialogue(c: Canvas) {
+        val npc = game.data.npcs[game.dialogue.npcId] ?: return
+        hit(RectF(0f, 0f, vw.toFloat(), vh.toFloat())) {}
+        paint.color = 0x66060504
+        paint.style = Paint.Style.FILL
+        c.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), paint)
+        val w = min(900f * s, vw - 60f * s)
+        val h = min(380f * s, vh - 40f * s)
+        val card = RectF(vw / 2f - w / 2f, vh - h - 16f * s, vw / 2f + w / 2f, vh - 16f * s)
+        panelBox(c, card, 0xFA241B13.toInt(), 0x66C49A62.toInt(), 16f * s)
+        val portrait = bitmaps.get("npc_merchant")
+        val pr = RectF(card.left + 16f * s, card.top + 16f * s, card.left + 116f * s, card.top + 116f * s)
+        if (portrait != null) drawCover(c, portrait, pr) else { paint.color = 0xFF3C2D1E.toInt(); c.drawRect(pr, paint) }
+        strokeRound(c, pr, 8f * s, 0x60C49A62.toInt(), 1f * s)
+        drawText(c, "${npc.name} · ${npc.type}", pr.right + 14f * s, card.top + 14f * s, 16f * s, COL_ACCENT2, true)
+        drawWrapped(c, game.dialogue.reply, pr.right + 14f * s, card.top + 42f * s, w - 190f * s, 13.5f * s, COL_TEXT, 21f * s, 3)
+        button(c, RectF(card.right - 44f * s, card.top + 10f * s, card.right - 12f * s, card.top + 42f * s), "×", fontSize = 22f * s) { game.closeDialogue() }
+
+        var ty = card.top + 132f * s
+        var tx = card.left + 16f * s
+        val topics = ArrayList<Pair<String, String>>()
+        topics.add("greet" to "问候")
+        topics.add("farewell" to "告别")
+        for (key in npc.topics.keys) topics.add(key to key)
+        for ((key, label) in topics) {
+            button(c, RectF(tx, ty, tx + 96f * s, ty + 30f * s), label, true, game.dialogue.topic == key, 12f * s) {
+                if (key == "farewell") game.closeDialogue() else game.dialogueTopic(key)
+            }
+            tx += 102f * s
+            if (tx > card.right - 110f * s) { tx = card.left + 16f * s; ty += 36f * s }
+        }
+        ty += 42f * s
+        val serviceLabels = mapOf(
+            "healing" to "治疗(20金)", "radiation_treatment" to "治疗辐射(35金)", "quests" to "任务",
+            "trade" to "交易", "broadcast" to "广播", "fishing_tips" to "钓鱼指导", "farming_tips" to "耕作建议",
+            "weapon_training" to "武器训练", "meditation" to "冥想", "crafting" to "制作服务", "repair" to "修理",
+            "map_info" to "地图信息", "information" to "情报", "survival_tips" to "生存技巧", "security_tips" to "安全提示",
+            "location_tips" to "地点提示", "cooking" to "烹饪", "research" to "研究", "tech_items" to "科技物品", "training" to "训练",
+        )
+        for (service in npc.services) {
+            val label = serviceLabels[service] ?: service
+            button(c, RectF(tx, ty, tx + 112f * s, ty + 30f * s), label, true, false, 11.5f * s) {
+                if (service == "trade") { shopMode = if (shopMode == "buy") "" else "buy"; shopPage = 0 } else game.npcService(service)
+            }
+            tx += 118f * s
+            if (tx > card.right - 120f * s) { tx = card.left + 16f * s; ty += 36f * s }
+        }
+        if (npc.id == "doctor_li" && game.player.countItem("medicine") >= 5 && game.player.countItem("rare_herbs") >= 3) {
+            button(c, RectF(tx, ty, tx + 150f * s, ty + 30f * s), "交付诊所物资", true, true, 11.5f * s) { game.deliverClinic() }
+            tx += 156f * s
+        }
+        // 商店
+        if (npc.shop.isNotEmpty()) {
+            ty += 40f * s
+            button(c, RectF(card.left + 16f * s, ty, card.left + 90f * s, ty + 28f * s), "购买", shopMode == "buy", shopMode == "buy", 12f * s) { shopMode = "buy"; shopPage = 0 }
+            button(c, RectF(card.left + 98f * s, ty, card.left + 172f * s, ty + 28f * s), "出售", shopMode == "sell", shopMode == "sell", 12f * s) { shopMode = "sell"; shopPage = 0 }
+            drawText(c, "金币 ${game.player.money}", card.left + 190f * s, ty + 6f * s, 12f * s, COL_ACCENT2)
+            ty += 34f * s
+            if (shopMode == "buy") {
+                val stock = game.shopStock(npc.shop)
+                val pageSize = 5
+                val pages = max(1, (stock.size + pageSize - 1) / pageSize)
+                shopPage = shopPage.coerceIn(0, pages - 1)
+                var sx = card.left + 16f * s
+                val start = shopPage * pageSize
+                for (i in start until min(start + pageSize, stock.size)) {
+                    val e = stock[i]
+                    val name = game.data.items[e.itemId]?.name ?: e.itemId
+                    button(c, RectF(sx, ty, sx + 138f * s, ty + 28f * s), "$name ${e.price}金", game.player.money >= e.price, false, 11f * s) {
+                        game.buyItem(e.itemId, e.price)
+                    }
+                    sx += 144f * s
+                    if (sx > card.right - 150f * s) { sx = card.left + 16f * s; ty += 34f * s }
+                }
+                if (pages > 1) {
+                    val py = card.bottom - 36f * s
+                    button(c, RectF(card.right - 190f * s, py, card.right - 105f * s, py + 26f * s), "上页", shopPage > 0, fontSize = 11f * s) { shopPage-- }
+                    button(c, RectF(card.right - 98f * s, py, card.right - 14f * s, py + 26f * s), "下页", shopPage + 1 < pages, fontSize = 11f * s) { shopPage++ }
+                }
+            } else if (shopMode == "sell") {
+                val items = game.player.inventory.filter { it.count > 0 }
+                val pageSize = 5
+                val pages = max(1, (items.size + pageSize - 1) / pageSize)
+                shopPage = shopPage.coerceIn(0, pages - 1)
+                var sx = card.left + 16f * s
+                val start = shopPage * pageSize
+                for (i in start until min(start + pageSize, items.size)) {
+                    val e = items[i]
+                    val name = game.data.items[e.id]?.name ?: e.id
+                    button(c, RectF(sx, ty, sx + 138f * s, ty + 28f * s), "卖 $name", true, false, 11f * s) { game.sellItem(e.id) }
+                    sx += 144f * s
+                    if (sx > card.right - 150f * s) { sx = card.left + 16f * s; ty += 34f * s }
+                }
+                if (pages > 1) {
+                    val py = card.bottom - 36f * s
+                    button(c, RectF(card.right - 190f * s, py, card.right - 105f * s, py + 26f * s), "上页", shopPage > 0, fontSize = 11f * s) { shopPage-- }
+                    button(c, RectF(card.right - 98f * s, py, card.right - 14f * s, py + 26f * s), "下页", shopPage + 1 < pages, fontSize = 11f * s) { shopPage++ }
+                }
+            }
+        }
+    }
+
+    private fun drawDeath(c: Canvas) {
+        hit(RectF(0f, 0f, vw.toFloat(), vh.toFloat())) {}
+        paint.color = 0xAA1E0604.toInt()
+        paint.style = Paint.Style.FILL
+        c.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), paint)
+        val cw = 420f * s
+        val ch = 270f * s
+        val card = RectF(vw / 2f - cw / 2f, vh / 2f - ch / 2f, vw / 2f + cw / 2f, vh / 2f + ch / 2f)
+        panelBox(c, card, 0xF0140C0A.toInt(), 0x78FF6B5C.toInt(), 16f * s)
+        drawTextCenter(c, "你倒下了", card.centerX(), card.top + 22f * s, 34f * s, 0xFFFF8A7A.toInt(), true)
+        drawTextCenter(c, "第 ${game.clock.day} 天 · Lv.${game.player.level} · 击败 ${game.player.stats["kills"] ?: 0} 个敌人", card.centerX(), card.top + 78f * s, 13f * s, COL_MUTED)
+        val bx = card.left + 30f * s
+        val bw = cw - 60f * s
+        val bh = 40f * s
+        var by = card.top + 116f * s
+        button(c, RectF(bx, by, bx + bw, by + bh), "在营地醒来", true, true, 15f * s) { game.revive() }
+        by += bh + 9f * s
+        button(c, RectF(bx, by, bx + bw, by + bh), "读取自动存档", fontSize = 15f * s) {
+            if (game.load("auto")) { camX = game.player.x; camY = game.player.y } else game.returnToTitle()
+        }
+        by += bh + 9f * s
+        button(c, RectF(bx, by, bx + bw, by + bh), "返回标题", fontSize = 15f * s) { game.returnToTitle() }
+    }
+}

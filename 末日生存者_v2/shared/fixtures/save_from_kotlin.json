@@ -1,0 +1,266 @@
+{
+  "meta": {
+    "name": "阿兔",
+    "seed": "kt-integration",
+    "day": 1,
+    "level": 1,
+    "storyTitle": "残阳纪事"
+  },
+  "clock": {
+    "dayLength": 240,
+    "totalSeconds": 28800
+  },
+  "world": {
+    "seed": "kt-integration",
+    "harvested": [],
+    "discovered": [
+      "starting_area"
+    ],
+    "explored": []
+  },
+  "player": {
+    "name": "阿兔",
+    "x": 1200,
+    "y": 1200,
+    "dir": 0,
+    "hp": 100,
+    "maxHp": 100,
+    "stamina": 100,
+    "maxStamina": 100,
+    "mental": 100,
+    "maxMental": 100,
+    "fatigue": 0,
+    "maxFatigue": 100,
+    "radiation": 0,
+    "maxRadiation": 100,
+    "level": 1,
+    "xp": 0,
+    "xpNext": 100,
+    "money": 20,
+    "attributes": {
+      "strength": 5,
+      "agility": 5,
+      "intelligence": 5,
+      "endurance": 5,
+      "luck": 5
+    },
+    "inventory": [
+      {
+        "id": "food",
+        "count": 2
+      },
+      {
+        "id": "water",
+        "count": 2
+      },
+      {
+        "id": "materials",
+        "count": 2
+      },
+      {
+        "id": "cloth",
+        "count": 1
+      },
+      {
+        "id": "bandage",
+        "count": 1
+      },
+      {
+        "id": "wood",
+        "count": 3
+      }
+    ],
+    "equipment": {
+      "weapon": "knife",
+      "head": "",
+      "chest": "",
+      "legs": "",
+      "backpack": "",
+      "accessory1": "",
+      "accessory2": ""
+    },
+    "discoveredLocations": [
+      "starting_area"
+    ],
+    "currentLocation": "starting_area",
+    "stats": {
+      "kills": 0,
+      "gathered": 0,
+      "crafted": 0,
+      "storiesRead": 0,
+      "trades": 0,
+      "distance": 0
+    }
+  },
+  "quests": {
+    "main_01": {
+      "status": "active",
+      "objectives": {
+        "explore_start": 1,
+        "collect": 0,
+        "craft": 0
+      }
+    },
+    "main_02": {
+      "status": "locked",
+      "objectives": {
+        "disc_safe": 0,
+        "build": 0,
+        "store": 0
+      }
+    },
+    "main_03": {
+      "status": "locked",
+      "objectives": {
+        "meet": 0,
+        "quest": 0,
+        "trade": 0
+      }
+    },
+    "side_01": {
+      "status": "active",
+      "objectives": {
+        "clear_weeds": 0,
+        "plant_crops": 0,
+        "harvest_crops": 0
+      }
+    },
+    "side_02": {
+      "status": "locked",
+      "objectives": {
+        "collect_medicine": 0,
+        "find_herbs": 0,
+        "deliver": 0
+      }
+    },
+    "daily_01": {
+      "status": "active",
+      "objectives": {
+        "collect": 0
+      }
+    },
+    "explore_01": {
+      "status": "locked",
+      "objectives": {
+        "discover": 0,
+        "collect_maps": 0
+      }
+    },
+    "craft_01": {
+      "status": "locked",
+      "objectives": {
+        "craft_weapon": 0,
+        "craft_armor": 0,
+        "craft_tool": 0
+      }
+    },
+    "main_04": {
+      "status": "locked",
+      "objectives": {
+        "find_lab": 0,
+        "talk_doctor": 0,
+        "collect_notes": 0
+      }
+    },
+    "side_03": {
+      "status": "locked",
+      "objectives": {
+        "meet_chen": 0,
+        "collect_parts": 0,
+        "broadcast": 0
+      }
+    },
+    "side_04": {
+      "status": "locked",
+      "objectives": {
+        "talk_hai": 0,
+        "get_tips": 0,
+        "collect_fish": 0
+      }
+    },
+    "epic_01": {
+      "status": "locked",
+      "objectives": {
+        "slay_behemoth": 0
+      }
+    },
+    "epic_02": {
+      "status": "locked",
+      "objectives": {
+        "enter_lab": 0,
+        "slay_colossus": 0,
+        "read_dawn": 0
+      }
+    },
+    "q_mod_beacon": {
+      "status": "active",
+      "objectives": {
+        "mod_obj": 0
+      }
+    }
+  },
+  "farm": [],
+  "story": {
+    "generated": [
+      {
+        "id": "gen_157c4548",
+        "title": "残阳纪事",
+        "author": "剧情生成器",
+        "category": "生成剧情",
+        "summary": "灾难后的第一天，阳光穿过灰云落在营地帐篷上。幸存者们相信，只要火堆不灭，日子总能",
+        "content": "【开端】\n灾难后的第一天，阳光穿过灰云落在营地帐篷上。幸存者们相信，只要火堆不灭，日子总能继续。\n\n【发展】\n你在废墟里找到一张被雨水泡烂的地图，上面用红笔圈出了研究所的位置。\n\n【支线】\n你发现了一串不属于营地的脚印，它们一直延伸到河边。\n\n【高潮】\n灰烬高地上，辐射结晶在暮色里泛着冷光。你意识到，真相就埋在那片发光的土地下面。\n\n【结局】\n你把找到的资料带回营地。篝火旁，人们第一次露出了笑容。\n\n",
+        "paragraphs": [
+          "灾难后的第一天，阳光穿过灰云落在营地帐篷上。幸存者们相信，只要火堆不灭，日子总能继续。",
+          "你在废墟里找到一张被雨水泡烂的地图，上面用红笔圈出了研究所的位置。",
+          "你发现了一串不属于营地的脚印，它们一直延伸到河边。",
+          "灰烬高地上，辐射结晶在暮色里泛着冷光。你意识到，真相就埋在那片发光的土地下面。",
+          "你把找到的资料带回营地。篝火旁，人们第一次露出了笑容。"
+        ],
+        "chapterTitles": [
+          "开端",
+          "发展",
+          "支线",
+          "高潮",
+          "结局"
+        ],
+        "params": {
+          "mode": "pre",
+          "goodness": 70,
+          "brightness": 70,
+          "richness": 60,
+          "horror": "none",
+          "coherence": 80
+        },
+        "finished": true
+      }
+    ],
+    "submissions": [],
+    "activeStoryId": "gen_157c4548",
+    "unlocked": [
+      "core_whisper",
+      "river_pulse",
+      "word_gatherer",
+      "core_echo"
+    ],
+    "read": [
+      "word_gatherer",
+      "river_pulse",
+      "core_whisper",
+      "core_echo"
+    ]
+  },
+  "settings": {
+    "audio": true,
+    "haptics": true
+  },
+  "flags": {
+    "labLooted": false,
+    "metNpcs": [],
+    "day": 1,
+    "weather": "clear"
+  },
+  "npcMemory": {},
+  "format": "doomsday-survivor-save",
+  "version": 2,
+  "savedAt": 1797629924
+}

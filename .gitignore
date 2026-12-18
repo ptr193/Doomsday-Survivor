@@ -13,4 +13,11 @@ mods/global/*
 !mods/global/official_test_pack/**
 node_modules/
 .vite/
-dist/
+build/
+build-cmake/
+build-win/
+build-macos/
+.gradle/
+.kotlin/
+local.properties
+saves/

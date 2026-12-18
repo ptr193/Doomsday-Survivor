@@ -1,46 +1,32 @@
 # 末日生存者
 
-俯视角 2D 末日生存游戏。当前仓库包含两大部分：
+俯视角 2D 末日生存游戏。当前仓库结构：
 
 | 目录 | 说明 |
 |------|------|
-| `archive/` | 旧版（v1.0–v1.9.1 文字冒险版）归档，含旧设计文档与历史版本，仅作保留，不再维护 |
-| `末日生存者_v2/` | v2.0.0 全新重制工程：俯视角 2D，PC 端与手机端为两套独立代码库 |
+| `archive/` | 旧版（v1.0–v1.9.1 文字冒险版）归档，仅作保留 |
+| `末日生存者_v2/` | v2.0.0 全新重制工程：**电脑端 C++17 + Raylib，手机端 Kotlin（Android 横屏）**，两套独立代码库 |
+| `末日生存者_v2/dist/` | 已构建产物：Linux tar.gz、Windows EXE zip、Android APK |
 
-## v2.0.0 快速开始
+## 快速开始
 
-### 端游（PC）
+- 说明文档：[末日生存者_v2/README.md](末日生存者_v2/README.md)
+- 架构设计：[架构设计.md](末日生存者_v2/docs/架构设计.md)
+- 打包说明：[打包说明.md](末日生存者_v2/docs/打包说明.md)
+- 内容移植清单：[内容移植清单.md](末日生存者_v2/docs/内容移植清单.md)
 
 ```bash
+# 电脑端（C++）
 cd 末日生存者_v2/pc
-python3 -m http.server 8080
-# 浏览器打开 http://localhost:8080
-```
+bash scripts/build_linux.sh      # 或 scripts/build_windows.sh
 
-### 手游（Mobile）
-
-```bash
+# 手机端（Kotlin / Android）
 cd 末日生存者_v2/mobile
-python3 -m http.server 8081
-# 手机/浏览器打开 http://localhost:8081（建议手机竖屏或开启设备模拟）
+bash scripts/build_android.sh
+
+# 测试
+cd 末日生存者_v2/pc && ./build/ds_tests
+cd 末日生存者_v2/mobile && gradle :core:test --no-daemon
 ```
 
-### 运行测试
-
-```bash
-cd 末日生存者_v2/pc && node --test tests/*.test.js
-cd 末日生存者_v2/mobile && node --test tests/*.test.js
-```
-
-## v2.0.0 核心内容
-
-- **俯视角 2D 世界**：种子 + 柏林噪音生成地形、天气、温度、季节与资源点
-- **三层架构**：引擎层 / 资源层 / 行为层，各端独立实现
-- **端游与手游分离**：PC 端（键鼠 + HUD 面板）与手机端（虚拟摇杆 + 点按移动 + 大按钮 + 底部抽屉）是两套独立代码库
-- **玩法**：探索、采集、制作、战斗、任务、NPC 交易、营地休息、昼夜/天气/辐射、升级
-- **故事书系统**：官方故事、剧情生成器、玩家投稿（创作基金）、MOD 故事
-- **剧情生成器**：写作模式、好坏程度、明暗程度、内容丰富度、恐怖元素、适应走向
-- **MOD 系统**：JSON 数据包导入即用，可扩展物品、配方、故事、任务
-- **素材**：全部游戏图片素材由 Seedream 生成；动画使用 Canvas 程序化动画
-
-详细说明见 [末日生存者_v2/README.md](末日生存者_v2/README.md) 与 [架构设计.md](末日生存者_v2/docs/架构设计.md)。
+两端存档格式一致（JSON），可互相复制到 `saves/slot_N.json` 继续游戏。

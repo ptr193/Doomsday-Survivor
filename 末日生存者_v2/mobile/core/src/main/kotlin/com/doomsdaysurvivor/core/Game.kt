@@ -1,0 +1,783 @@
+package com.doomsdaysurvivor.core
+
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+enum class GameState { TITLE, PLAYING, DEAD }
+
+data class ToastMsg(var message: String, var kind: String = "info", var life: Double = 3.2)
+data class FloaterMsg(var x: Double, var y: Double, var text: String, var kind: String, var life: Double = 0.8, var maxLife: Double = 0.8)
+data class DialogueState(var active: Boolean = false, var npcId: String = "", var topic: String = "", var reply: String = "")
+
+data class Interactable(
+    var type: Int = NONE,
+    var id: String = "",
+    var label: String = "",
+    var x: Double = 0.0,
+    var y: Double = 0.0,
+    var dist: Double = 0.0,
+    var tx: Int = 0,
+    var ty: Int = 0,
+) {
+    companion object {
+        const val NONE = 0
+        const val NPC = 1
+        const val NODE = 2
+        const val LOCATION = 3
+        const val REST = 4
+    }
+}
+
+data class ShopEntry(val itemId: String, val price: Int)
+
+/** 行为层：手游端游戏总控（不依赖 Android UI，可在 JVM 单元测试中直接驱动） */
+class Game {
+    var baseData = GameData()
+    var data = GameData()
+    val mods = ModManager()
+    lateinit var saves: SaveManager
+    val world = World()
+    var player = Player()
+    val enemies = EnemySystem()
+    val wildlife = WildlifeSystem()
+    val farm = FarmingSystem()
+    val quests = QuestSystem()
+    val story = StorySystem()
+    var clock = GameClock(240.0, 8)
+
+    var state: GameState = GameState.TITLE
+    var panel: String = ""
+    var saveName: String = "幸存者"
+    var weather: String = "clear"
+    var temperature: Int = 18
+    var day: Int = 1
+    var lastWeatherHour: Int = -1
+    var autosaveTimer: Double = 25.0
+    var playTime: Double = 0.0
+    var labLooted: Boolean = false
+    var initialized: Boolean = false
+    var lastStoryToast: String = ""
+    val npcMemory = LinkedHashMap<String, MutableList<String>>()
+    val metNpcs = LinkedHashSet<String>()
+    var dialogue = DialogueState()
+    val toasts = ArrayList<ToastMsg>()
+    val floaters = ArrayList<FloaterMsg>()
+    val settings = linkedMapOf("audio" to true, "haptics" to true)
+    val rng = uintArrayOf(1234567u)
+    var assetRoot: String = "assets"
+    var libraryDirty: Boolean = false
+
+    fun init(files: Map<String, String>, saveDir: String, storage: SaveStorage) {
+        saves = SaveManager(storage, saveDir)
+        baseData = GameData.load(files)
+        mods.loadFrom(files)
+        reloadDataWithMods()
+        story.init(data)
+        loadGlobalLibrary()
+        quests.init(data)
+        world.init("preview", data)
+        player = Player()
+        state = GameState.TITLE
+        initialized = true
+    }
+
+    fun reloadDataWithMods() {
+        data = baseData.copy()
+        mods.apply(data)
+        data.ensureSyntheticItems()
+        story.modStories.clear()
+        for (s in data.stories.values) if (!s.official) story.modStories.add(s)
+    }
+
+    fun applyModsAtTitle() {
+        reloadDataWithMods()
+        story.official.clear()
+        for (s in data.stories.values) if (s.official) story.official.add(s)
+        story.init(data)
+        quests.init(data)
+    }
+
+    fun loadGlobalLibrary() {
+        val lib = saves.loadLibrary() ?: return
+        story.loadLibrary(lib)
+    }
+
+    fun saveGlobalLibrary() {
+        saves.saveLibrary(story.serializeLibrary())
+        libraryDirty = false
+    }
+
+    fun toast(message: String, kind: String = "info") {
+        toasts.add(ToastMsg(message, kind))
+        if (toasts.size > 6) toasts.removeAt(0)
+    }
+
+    fun addFloater(x: Double, y: Double, text: String, kind: String) {
+        floaters.add(FloaterMsg(x, y, text, kind))
+    }
+
+    fun newGame(name: String, seed: String, storyMode: String, params: StoryParams, storyId: String = "") {
+        reloadDataWithMods()
+        world.init(seed, data)
+        player = Player()
+        player.name = name.ifBlank { "幸存者" }
+        saveName = player.name
+        val start = world.locations["starting_area"]
+        if (start != null) {
+            player.x = start.x * World.LOC_SCALE
+            player.y = start.y * World.LOC_SCALE
+        }
+        player.discoveredLocations.addAll(world.discovered)
+        player.currentLocation = "starting_area"
+        for ((id, n) in listOf("food" to 2, "water" to 2, "materials" to 2, "cloth" to 1, "bandage" to 1, "wood" to 1, "knife" to 1)) {
+            player.addItem(id, n, data)
+        }
+        player.equipItem("knife", data)
+        player.money = 20
+
+        clock = GameClock(240.0, 8)
+        quests.init(data)
+        farm.reset()
+        enemies.reset()
+        wildlife.reset()
+        metNpcs.clear()
+        npcMemory.clear()
+        labLooted = false
+        dialogue = DialogueState()
+        day = 1
+        weather = world.weatherAt(1, 8)
+        temperature = world.temperatureAt(1, 8, weather)
+        lastWeatherHour = 8
+        autosaveTimer = 25.0
+        playTime = 0.0
+        lastStoryToast = ""
+
+        if (storyMode == "generate") {
+            story.generateNew(params, world.seedText + "|" + System.currentTimeMillis())
+        } else {
+            val pool = story.official.map { it.id } + story.modStories.map { it.id }
+            if (storyId.isNotEmpty() && story.find(storyId) != null) story.activeStoryId = storyId
+            else if (pool.isNotEmpty()) story.activeStoryId = pool[(NoiseUtil.rand01(rng) * pool.size).toInt() % pool.size]
+        }
+        state = GameState.PLAYING
+        panel = ""
+        quests.handleEvent("explore_location", "starting_area")
+        discoverLocation("starting_area")
+        save("auto")
+        saveGlobalLibrary()
+        val active = story.active()
+        toast("你从营地醒来。故事《${active?.title ?: "无题"}》已经开始。", "good")
+    }
+
+    fun update(dt: Double, axisX: Float, axisY: Float, sprint: Boolean) {
+        val it = toasts.iterator()
+        while (it.hasNext()) { val t = it.next(); t.life -= dt; if (t.life <= 0) it.remove() }
+        val fit = floaters.iterator()
+        while (fit.hasNext()) { val f = fit.next(); f.life -= dt; f.y -= 30.0 * dt; if (f.life <= 0) fit.remove() }
+        if (state != GameState.PLAYING || panel.isNotEmpty() || dialogue.active) return
+        playTime += dt
+
+        var speed = 168.0 + player.attr("agility") * 2.0
+        var vx = axisX.toDouble()
+        var vy = axisY.toDouble()
+        var moving = false
+        if (abs(axisX) > 0.01f || abs(axisY) > 0.01f) {
+            player.hasTarget = false
+            val mag = hypot(vx, vy)
+            if (mag > 1.0) { vx /= mag; vy /= mag }
+            moving = true
+        } else if (player.hasTarget) {
+            val dx = player.targetX - player.x
+            val dy = player.targetY - player.y
+            val dist = hypot(dx, dy)
+            if (dist < 6.0) player.hasTarget = false
+            else { vx = dx / dist; vy = dy / dist; moving = true }
+        }
+        if (moving) {
+            if (sprint && player.stamina > 1.0) {
+                speed *= 1.5
+                player.stamina = max(0.0, player.stamina - 18.0 * dt)
+            }
+            player.x = (player.x + vx * speed * dt).coerceIn(20.0, World.WORLD_W - 20.0)
+            player.y = (player.y + vy * speed * dt).coerceIn(20.0, World.WORLD_H - 20.0)
+            player.dir = atan2(vy, vx)
+            player.moving = true
+            player.walkPhase += dt * 12.0
+        } else {
+            player.moving = false
+        }
+
+        val hour = clock.hour.toInt()
+        if (hour != lastWeatherHour) {
+            lastWeatherHour = hour
+            weather = world.weatherAt(clock.day, hour)
+            temperature = world.temperatureAt(clock.day, hour, weather)
+        }
+        val terrain = world.terrainAt(player.x, player.y, data)
+        player.update(dt, weather, terrain, clock.isNight)
+        if (!player.alive) {
+            gameOver()
+            return
+        }
+
+        val nearLoc = world.nearestLocation(player.x, player.y, 110.0)
+        if (nearLoc != null && nearLoc.id != player.currentLocation) {
+            player.currentLocation = nearLoc.id
+            if (!world.discovered.contains(nearLoc.id)) discoverLocation(nearLoc.id)
+        }
+
+        enemies.update(dt, player, world, data, hooks())
+        wildlife.update(dt, player, world, data)
+        if (clock.day != day) onNewDay()
+
+        autosaveTimer -= dt
+        if (autosaveTimer <= 0.0) {
+            autosaveTimer = 25.0
+            save("auto")
+            saveGlobalLibrary()
+        }
+        checkStoryUnlocks()
+    }
+
+    fun setMoveTarget(wx: Double, wy: Double) {
+        player.targetX = wx; player.targetY = wy; player.hasTarget = true
+    }
+
+    fun onNewDay() {
+        day = clock.day
+        world.resetHarvested()
+        farm.advanceDay(data)
+        toast("第 $day 天开始了（${clock.season}）", "info")
+        if (story.continueActive()) {
+            saveGlobalLibrary()
+            val active = story.active()
+            val last = active?.paragraphs?.lastOrNull()
+            if (last != null) toast("剧情续写：${last.take(24)}…", "story")
+        }
+        checkStoryUnlocks()
+        save("auto")
+    }
+
+    fun discoverLocation(id: String) {
+        if (!world.discovered.contains(id)) {
+            world.discovered.add(id)
+            player.discoveredLocations.add(id)
+            val loc = world.locations[id]
+            if (loc != null) {
+                toast("发现新地点：${loc.name}", "good")
+                notifyReady(quests.handleEvent("discover_locations", id, 1, loc.safetyLevel))
+            }
+        }
+    }
+
+    fun notifyReady(readyIds: List<String>) {
+        for (qid in readyIds) data.quests[qid]?.let { toast("任务可领取：${it.name}", "good") }
+    }
+
+    fun nearestInteractable(): Interactable {
+        val best = Interactable()
+        best.dist = 1e9
+        fun consider(type: Int, id: String, label: String, x: Double, y: Double, radius: Double) {
+            val d = hypot(x - player.x, y - player.y)
+            if (d <= radius && d < best.dist) {
+                best.type = type; best.id = id; best.label = label; best.x = x; best.y = y; best.dist = d
+            }
+        }
+        for ((id, npc) in data.npcs) {
+            val loc = world.locations[npc.location] ?: continue
+            val nx = loc.x * World.LOC_SCALE + 46.0
+            val ny = loc.y * World.LOC_SCALE + 34.0
+            consider(Interactable.NPC, id, "交谈：${npc.name}", nx, ny, 82.0)
+        }
+        for ((id, loc) in world.locations) {
+            val lx = loc.x * World.LOC_SCALE
+            val ly = loc.y * World.LOC_SCALE
+            val rest = id in setOf("starting_area", "survivor_camp", "trading_post")
+            consider(if (rest) Interactable.REST else Interactable.LOCATION, id, (if (rest) "休息：" else "探索：") + loc.name, lx, ly, 110.0)
+        }
+        val ptx = (player.x / World.TILE).toInt()
+        val pty = (player.y / World.TILE).toInt()
+        for (dy in -1..1) for (dx in -1..1) {
+            val node = world.nodeAt(ptx + dx, pty + dy, data)
+            if (!node.exists) continue
+            val name = data.items[node.itemId]?.name ?: node.itemId
+            val d = hypot(node.x - player.x, node.y - player.y)
+            if (d <= 86.0 && d < best.dist) {
+                best.type = Interactable.NODE; best.id = node.itemId; best.label = "采集：$name"
+                best.x = node.x; best.y = node.y; best.tx = node.tx; best.ty = node.ty; best.dist = d
+            }
+        }
+        return best
+    }
+
+    fun interact() {
+        if (state != GameState.PLAYING || panel.isNotEmpty() || dialogue.active) return
+        val target = nearestInteractable()
+        when (target.type) {
+            Interactable.NONE -> toast("附近没有可互动的东西")
+            Interactable.NPC -> openDialogue(target.id)
+            Interactable.NODE -> {
+                val node = world.harvestAt(target.tx, target.ty, data)
+                if (node.exists && giveItem(node.itemId, node.count)) {
+                    player.stats["gathered"] = (player.stats["gathered"] ?: 0) + node.count
+                }
+            }
+            Interactable.REST -> restAt(target.id)
+            Interactable.LOCATION -> exploreLocation(target.id)
+        }
+    }
+
+    fun exploreLocation(id: String) {
+        val loc = world.locations[id] ?: return
+        discoverLocation(id)
+        if (world.explored.contains(id)) {
+            toast("${loc.name}：${loc.description}")
+            return
+        }
+        world.explored.add(id)
+        notifyReady(quests.handleEvent("explore_location", id))
+        var count = 0
+        for ((res, n) in loc.resources) {
+            if (n > 0 && data.items.containsKey(res)) {
+                val amt = min(n, 3)
+                if (giveItem(res, amt)) count += amt
+            }
+        }
+        clock.totalSeconds += 3600.0
+        player.gainXp(8)
+        toast("探索了 ${loc.name}，获得 $count 份物资。", "good")
+        save("auto")
+    }
+
+    fun restAt(id: String) {
+        val loc = world.locations[id] ?: return
+        clock.totalSeconds += 2 * 3600.0
+        player.hp = min(player.maxHp, player.hp + 30.0)
+        player.stamina = player.maxStamina
+        player.fatigue = max(0.0, player.fatigue - 25.0)
+        player.mental = min(player.maxMental, player.mental + 10.0)
+        toast("你在${loc.name}休息了两小时，恢复了体力。", "good")
+        save("auto")
+    }
+
+    fun giveItem(id: String, count: Int): Boolean {
+        if (!player.addItem(id, count, data)) {
+            toast("背包已满或负重超限", "danger")
+            return false
+        }
+        val name = data.items[id]?.name ?: id
+        toast("获得 $name ×$count")
+        notifyReady(quests.handleEvent("collect_items", id, count))
+        return true
+    }
+
+    fun useItem(id: String) {
+        val msg = player.useItem(id, data)
+        toast(msg, "good")
+    }
+
+    fun equipItem(id: String) {
+        val msg = player.equipItem(id, data)
+        toast(msg, "good")
+    }
+
+    fun quickHeal() {
+        fun tryUse(id: String): Boolean {
+            if (player.countItem(id) > 0) { useItem(id); return true }
+            return false
+        }
+        if (player.radiation > 40.0 && tryUse("radiation_pills")) return
+        if (player.hp < player.maxHp * 0.65) {
+            for (id in listOf("first_aid_kit", "medkit", "medicine", "bandage", "rare_herbs")) if (tryUse(id)) return
+        }
+        if (player.stamina < 40.0) for (id in listOf("energy_drink", "clean_water", "water")) if (tryUse(id)) return
+        for (id in listOf("canned_food", "food", "energy_bar", "jerky")) if (tryUse(id)) return
+        toast("当前不需要使用恢复物品")
+    }
+
+    fun craft(recipeId: String): Boolean {
+        val r = data.recipes[recipeId] ?: return false
+        for ((mat, need) in r.materials) {
+            if (player.countItem(mat) < need) {
+                toast("材料不足：${data.items[mat]?.name ?: mat}", "danger")
+                return false
+            }
+        }
+        for ((mat, need) in r.materials) player.removeItem(mat, need)
+        val added = ArrayList<Pair<String, Int>>()
+        var allAdded = true
+        for ((prod, cnt) in r.products) {
+            if (!player.addItem(prod, cnt, data)) {
+                allAdded = false
+                break
+            }
+            added.add(prod to cnt)
+        }
+        if (!allAdded) {
+            for ((p, c) in added) player.removeItem(p, c)
+            for ((m, n) in r.materials) player.addItem(m, n, data)
+            toast("背包已满，无法制作", "danger")
+            return false
+        }
+        player.stats["crafted"] = (player.stats["crafted"] ?: 0) + 1
+        player.gainXp(r.exp)
+        for ((prod, cnt) in r.products) {
+            notifyReady(quests.handleEvent("craft_item", prod, cnt))
+            notifyReady(quests.handleEvent("collect_items", prod, cnt))
+        }
+        toast("制作了 ${r.name}", "good")
+        return true
+    }
+
+    fun attack(aimX: Double, aimY: Double, hasAim: Boolean) {
+        if (state != GameState.PLAYING || panel.isNotEmpty() || dialogue.active) return
+        if (player.attackCooldown > 0.0 || player.stamina < 5.0) return
+        if (hasAim) player.dir = atan2(aimY - player.y, aimX - player.x)
+        enemies.playerAttack(player, data, hooks())
+        wildlife.playerAttack(player, data, hooks())
+    }
+
+    fun attackAutoAim() {
+        if (state != GameState.PLAYING || panel.isNotEmpty() || dialogue.active) return
+        var best: EnemyInstance? = null
+        var bestD = 130.0
+        for (e in enemies.enemies) {
+            val d = hypot(e.x - player.x, e.y - player.y)
+            if (d < bestD) { bestD = d; best = e }
+        }
+        if (best != null) attack(best.x, best.y, true) else attack(player.x + cos(player.dir) * 60, player.y + sin(player.dir) * 60, true)
+    }
+
+    fun hooks(): CombatHooks = object : CombatHooks {
+        override fun onPlayerHurt(dmg: Int) {
+            addFloater(player.x, player.y - 30, "-$dmg", "hurt")
+            if (!player.alive) gameOver()
+        }
+        override fun onEnemyKilled(e: EnemyInstance) {
+            notifyReady(quests.handleEvent("defeat_enemies", e.type))
+            if (e.boss) toast("你击败了 ${e.name}！", "good")
+        }
+        override fun giveItem(id: String, count: Int): Boolean = this@Game.giveItem(id, count)
+        override fun toast(msg: String, kind: String) = this@Game.toast(msg, kind)
+        override fun addFloater(x: Double, y: Double, text: String, kind: String) = this@Game.addFloater(x, y, text, kind)
+    }
+
+    fun openDialogue(npcId: String) {
+        val npc = data.npcs[npcId] ?: return
+        dialogue = DialogueState(active = true, npcId = npcId, topic = "greet")
+        dialogue.reply = StorySystem.npcReply(npc, "greet", npcMemory[npcId] ?: emptyList(), clock.isNight, storyTone())
+        if (!metNpcs.contains(npcId)) {
+            metNpcs.add(npcId)
+            notifyReady(quests.handleEvent("meet_npcs", npcId))
+        }
+        notifyReady(quests.handleEvent("talk_npc", npcId))
+    }
+
+    fun dialogueTopic(topic: String) {
+        if (!dialogue.active) return
+        val npc = data.npcs[dialogue.npcId] ?: return
+        dialogue.topic = topic
+        val mem = npcMemory.getOrPut(dialogue.npcId) { ArrayList() }
+        dialogue.reply = StorySystem.npcReply(npc, topic, mem, clock.isNight, storyTone())
+        mem.add("$topic: ${dialogue.reply}")
+        if (mem.size > 6) mem.removeAt(0)
+    }
+
+    fun closeDialogue() {
+        dialogue = DialogueState()
+    }
+
+    fun storyTone(): String {
+        val s = story.active() ?: return "neutral"
+        val b = Json.int(s.params, "brightness", 50)
+        return if (b >= 60) "bright" else if (b <= 35) "dark" else "neutral"
+    }
+
+    fun npcService(service: String) {
+        if (!dialogue.active) return
+        val npc = data.npcs[dialogue.npcId] ?: return
+        when (service) {
+            "healing", "radiation_treatment" -> {
+                val cost = if (service == "healing") 20 else 35
+                if (player.money < cost) { toast("金币不足（需要 $cost）", "danger"); return }
+                player.money -= cost
+                if (service == "healing") {
+                    player.hp = player.maxHp; player.stamina = player.maxStamina; player.fatigue = 0.0
+                    toast("接受了治疗，生命与体力已恢复。", "good")
+                } else {
+                    player.radiation = 0.0
+                    toast("辐射已被清除。", "good")
+                }
+            }
+            "quests" -> {
+                if (npc.quests.isNotEmpty()) {
+                    val names = npc.quests.mapNotNull { data.quests[it]?.name }.joinToString(" ")
+                    toast("任务已记录：$names", "info")
+                } else toast("目前没有新的委托。", "info")
+            }
+            "trade" -> {}
+            else -> {
+                notifyReady(quests.handleEvent("special_action", service))
+                if (service == "meditation") player.mental = min(player.maxMental, player.mental + 20.0)
+                if (service == "weapon_training") player.gainXp(15)
+                toast("完成服务：$service", "good")
+            }
+        }
+    }
+
+    fun shopStock(shopId: String): List<ShopEntry> {
+        val ids = when (shopId) {
+            "medical_shop" -> listOf("bandage", "medicine", "first_aid_kit", "antidote", "radiation_pills", "painkiller")
+            "weapon_shop" -> listOf("knife", "baseball_bat", "cloth_armor", "leather_armor", "pistol", "bow")
+            "crafting_shop" -> listOf("wood", "metal", "cloth", "rope", "trap", "electronic")
+            "tech_shop" -> listOf("electronic", "battery", "research_data", "solar_panel", "glow_lantern")
+            else -> listOf("food", "water", "bandage", "cloth", "materials", "knife")
+        }
+        return ids.mapNotNull { id ->
+            val def = data.items[id] ?: return@mapNotNull null
+            ShopEntry(id, max(1, kotlin.math.ceil(def.value * 1.5).toInt()))
+        }
+    }
+
+    fun buyItem(itemId: String, price: Int) {
+        if (player.money < price) { toast("金币不足", "danger"); return }
+        if (player.weight(data) + (data.items[itemId]?.weight ?: 0.2) > player.capacity(data)) { toast("背包已满", "danger"); return }
+        player.money -= price
+        giveItem(itemId, 1)
+        player.stats["trades"] = (player.stats["trades"] ?: 0) + 1
+        notifyReady(quests.handleEvent("trade", itemId))
+        toast("购买了 ${data.items[itemId]?.name ?: itemId}", "good")
+    }
+
+    fun sellItem(itemId: String) {
+        if (player.countItem(itemId) <= 0) return
+        val def = data.items[itemId]
+        val price = if (def != null) max(1, kotlin.math.floor(def.value * 0.6).toInt()) else 1
+        player.removeItem(itemId, 1)
+        player.money += price
+        player.stats["trades"] = (player.stats["trades"] ?: 0) + 1
+        notifyReady(quests.handleEvent("trade", itemId))
+        toast("出售了 ${def?.name ?: itemId}，获得 $price 金币", "good")
+    }
+
+    fun deliverClinic() {
+        if (player.countItem("medicine") >= 5 && player.countItem("rare_herbs") >= 3) {
+            player.removeItem("medicine", 5)
+            player.removeItem("rare_herbs", 3)
+            notifyReady(quests.handleEvent("deliver_items", "clinic"))
+            toast("已将物资送到诊所。", "good")
+        } else toast("需要 药品×5 与 稀有草药×3", "danger")
+    }
+
+    fun claimQuest(id: String) {
+        val q = data.quests[id] ?: return
+        val st = quests.states[id] ?: return
+        if (st.status != "ready") return
+        player.gainXp(q.rewardExp)
+        player.money += q.rewardMoney
+        for ((item, cnt) in q.rewardItems) {
+            if (!player.addItem(item, cnt, data)) player.inventory.add(InvEntry(item, cnt))
+        }
+        quests.claim(id)
+        if (q.category == "side") notifyReady(quests.handleEvent("complete_quests", "side"))
+        checkStoryUnlocks()
+        toast("领取任务奖励：${q.name}", "good")
+    }
+
+    fun plantCrop(cropId: String, locationId: String) {
+        val c = data.crops[cropId] ?: return
+        if (player.money < c.seedCost) { toast("金币不足（种子需要 ${c.seedCost}）", "danger"); return }
+        player.money -= c.seedCost
+        farm.plant(cropId, locationId, data)
+        notifyReady(quests.handleEvent("plant_crops", cropId))
+        toast("种下了 ${c.name}", "good")
+    }
+
+    fun waterPlot(plotId: Int) {
+        if (farm.water(plotId)) toast("已浇水")
+    }
+
+    fun removeWeedsAt(plotId: Int) {
+        if (farm.removeWeeds(plotId)) {
+            notifyReady(quests.handleEvent("farm_action", "remove_weeds"))
+            toast("清除了杂草")
+        } else toast("这块地没有杂草")
+    }
+
+    fun harvestPlot(plotId: Int) {
+        if (!farm.canHarvest(plotId, data)) { toast("作物尚未成熟", "info"); return }
+        val res = farm.harvest(plotId, data)
+        if (!res.ok) return
+        for ((item, cnt) in res.items) {
+            if (player.addItem(item, cnt, data)) notifyReady(quests.handleEvent("collect_items", item, cnt))
+        }
+        player.gainXp(res.exp)
+        notifyReady(quests.handleEvent("harvest_crops", res.cropId))
+        toast("收获作物：${data.crops[res.cropId]?.name ?: res.cropId}", "good")
+    }
+
+    fun readStory(id: String) {
+        val s = story.find(id) ?: return
+        val first = !story.read.contains(id)
+        story.markRead(id)
+        if (first) {
+            player.stats["storiesRead"] = (player.stats["storiesRead"] ?: 0) + 1
+            notifyReady(quests.handleEvent("read_document", id))
+        }
+    }
+
+    fun generateNewStory(params: StoryParams) {
+        story.generateNew(params, world.seedText + "|" + System.currentTimeMillis() + "|" + NoiseUtil.rand01(rng))
+        saveGlobalLibrary()
+        toast("剧情生成器写出了新故事。", "story")
+    }
+
+    fun continueStory(): Boolean {
+        val ok = story.continueActive()
+        if (ok) saveGlobalLibrary()
+        return ok
+    }
+
+    fun submitStory(title: String, author: String, content: String): StoryDef? {
+        val s = story.publishSubmission(title, author, content) ?: return null
+        saveGlobalLibrary()
+        return s
+    }
+
+    fun checkStoryUnlocks() {
+        if (state != GameState.PLAYING) return
+        val newly = story.checkUnlocks(world.discovered, quests.completedIds(), clock.day, farm.plots.size, player.currentLocation)
+        for (title in newly) toast("故事书解锁：$title", "story")
+    }
+
+    fun gameOver() {
+        if (state == GameState.DEAD) return
+        state = GameState.DEAD
+        player.alive = false
+        panel = ""
+        dialogue = DialogueState()
+    }
+
+    fun revive() {
+        player.alive = true
+        player.hp = kotlin.math.round(player.maxHp * 0.6)
+        player.stamina = 60.0
+        player.radiation = max(0.0, player.radiation - 30.0)
+        val start = world.locations["starting_area"]
+        if (start != null) {
+            player.x = start.x * World.LOC_SCALE
+            player.y = start.y * World.LOC_SCALE
+        }
+        player.hasTarget = false
+        state = GameState.PLAYING
+        panel = ""
+        dialogue = DialogueState()
+        toast("你在营地的帐篷里醒来。", "info")
+        save("auto")
+    }
+
+    fun buildSavePayload(): LinkedHashMap<String, Any?> {
+        val active = story.active()
+        val sj = story.serializeLibrary()
+        sj["activeStoryId"] = story.activeStoryId
+        sj["unlocked"] = story.unlocked.toList()
+        sj["read"] = story.read.toList()
+        return Json.obj(
+            "meta" to Json.obj(
+                "name" to saveName, "seed" to world.seedText, "day" to clock.day,
+                "level" to player.level, "storyTitle" to (active?.title ?: ""),
+            ),
+            "clock" to clock.serialize(),
+            "world" to world.serialize(),
+            "player" to player.serialize(),
+            "quests" to quests.serialize(),
+            "farm" to farm.serialize(),
+            "story" to sj,
+            "settings" to LinkedHashMap(settings),
+            "flags" to Json.obj(
+                "labLooted" to labLooted, "metNpcs" to metNpcs.toList(),
+                "day" to day, "weather" to weather,
+            ),
+            "npcMemory" to LinkedHashMap(npcMemory),
+        )
+    }
+
+    fun save(slot: String): Boolean {
+        if (state == GameState.TITLE) return false
+        val ok = saves.save(slot, buildSavePayload())
+        if (ok && slot != "auto") toast("游戏已保存", "good")
+        return ok
+    }
+
+    fun load(slot: String): Boolean {
+        val j = saves.load(slot)
+        if (j == null) {
+            toast("没有可读取的存档", "danger")
+            return false
+        }
+        return applySave(j)
+    }
+
+    fun applySave(j: Map<String, Any?>): Boolean {
+        reloadDataWithMods()
+        val storyMap = Json.asMap(j["story"])
+        story.loadLibrary(storyMap)
+        story.activeStoryId = Json.str(storyMap, "activeStoryId", story.activeStoryId)
+        story.unlocked.clear()
+        for (u in Json.strList(storyMap, "unlocked")) story.unlocked.add(u)
+        if (story.unlocked.isEmpty()) story.unlocked.addAll(baseData.defaultStories)
+        story.read.clear()
+        for (r in Json.strList(storyMap, "read")) story.read.add(r)
+        if (j.containsKey("world")) world.load(Json.asMap(j["world"]), data)
+        player = Player()
+        if (j.containsKey("player")) player.load(Json.asMap(j["player"]), data)
+        if (j.containsKey("clock")) clock.load(Json.asMap(j["clock"]))
+        quests.init(data)
+        if (j.containsKey("quests")) quests.load(Json.asMap(j["quests"]))
+        farm.reset()
+        if (j.containsKey("farm")) farm.load(Json.asList(j["farm"]))
+        enemies.reset()
+        wildlife.reset()
+        metNpcs.clear()
+        val flags = Json.asMap(j["flags"])
+        labLooted = Json.bool(flags, "labLooted", false)
+        for (n in Json.strList(flags, "metNpcs")) metNpcs.add(n)
+        day = Json.int(flags, "day", clock.day)
+        weather = Json.str(flags, "weather", "clear")
+        temperature = world.temperatureAt(day, clock.hour.toInt(), weather)
+        lastWeatherHour = clock.hour.toInt()
+        npcMemory.clear()
+        for ((k, v) in Json.asMap(j["npcMemory"])) {
+            val list = ArrayList<String>()
+            for (item in Json.asList(v)) if (item is String) list.add(item)
+            npcMemory[k] = list
+        }
+        for ((k, v) in Json.asMap(j["settings"])) if (v is Boolean) settings[k] = v
+        saveName = Json.str(Json.asMap(j["meta"]), "name", player.name)
+        if (story.activeStoryId.isEmpty() || story.find(story.activeStoryId) == null) {
+            if (story.official.isNotEmpty()) story.activeStoryId = story.official.first().id
+        }
+        state = GameState.PLAYING
+        panel = ""
+        dialogue = DialogueState()
+        autosaveTimer = 25.0
+        discoverLocation(if (player.currentLocation.isEmpty()) "starting_area" else player.currentLocation)
+        toast("读取存档：$saveName", "good")
+        return true
+    }
+
+    fun returnToTitle() {
+        if (state == GameState.PLAYING && player.alive) save("auto")
+        saveGlobalLibrary()
+        state = GameState.TITLE
+        panel = ""
+        dialogue = DialogueState()
+    }
+}

@@ -1,0 +1,56 @@
+{
+  "id": "official_core",
+  "name": "官方核心扩展",
+  "version": "2.0.0",
+  "author": "Doomsday Survivor",
+  "description": "官方示例 MOD：新增信标物品、配方、故事与任务。",
+  "items": {
+    "official_beacon": {
+      "name": "测试信标",
+      "type": "special",
+      "description": "官方 MOD 新增物品，可放置于营地。",
+      "weight": 0.5,
+      "value": 10,
+      "stackable": true,
+      "max_stack": 5
+    }
+  },
+  "recipes": [
+    {
+      "id": "r_official_beacon",
+      "name": "测试信标",
+      "category": "mod",
+      "output": "official_beacon",
+      "count": 1,
+      "inputs": { "metal": 2, "electronic": 1 },
+      "desc": "金属 2 + 电子元件 1",
+      "exp": 25
+    }
+  ],
+  "stories": [
+    {
+      "id": "s_lighthouse",
+      "title": "灯塔守夜人",
+      "category": "MOD故事",
+      "author": "官方MOD",
+      "summary": "海岸线上最后一座灯塔，仍有人在点灯。",
+      "content": [
+        "海岸线的尽头有一座灯塔，灾后第七年仍然亮着。",
+        "守塔人从不说话，只在潮水退去时把灯油添满。",
+        "有人说他在等一艘永远不会靠岸的船。"
+      ]
+    }
+  ],
+  "quests": [
+    {
+      "id": "q_mod_beacon",
+      "name": "MOD 试炼",
+      "category": "mod",
+      "desc": "制作 1 个测试信标。",
+      "event": "craft_item",
+      "target": { "item": "official_beacon" },
+      "need": 1,
+      "reward": { "xp": 50, "items": { "clean_water": 1 } }
+    }
+  ]
+}
