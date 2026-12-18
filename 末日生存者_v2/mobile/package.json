@@ -1,0 +1,11 @@
+{
+  "name": "doomsday-survivor-mobile",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "末日生存者 v2 手机端独立工程（触屏优先，竖屏 HUD + 虚拟摇杆 + 底部抽屉）",
+  "scripts": {
+    "start": "python3 -m http.server 8081",
+    "test": "node --test tests/*.test.js"
+  }
+}

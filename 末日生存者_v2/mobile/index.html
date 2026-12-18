@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#120f0c">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>末日生存者 · 手游版 v2.0.0</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <canvas id="game"></canvas>
+
+    <div id="hud" class="hidden">
+      <div class="m-top">
+        <div class="m-chip"><span id="m-day">第 1 天</span><span class="dot">·</span><span id="m-clock">08:00</span><span class="dot">·</span><span id="m-season">春</span></div>
+        <div class="m-chip"><span id="m-weather">晴朗</span><span class="dot">·</span><span id="m-temp">18°C</span></div>
+        <div class="m-chip" id="m-biome">荒原</div>
+      </div>
+
+      <div class="m-status">
+        <img class="m-avatar" src="assets/images/player_portrait.jpg" alt="幸存者">
+        <div class="m-bars">
+          <div class="m-status-head"><strong id="m-name">幸存者</strong><span id="m-level">Lv.1</span></div>
+          <div class="m-bar"><i id="m-hp" class="hp"></i></div>
+          <div class="m-bar thin"><i id="m-stamina" class="stamina"></i></div>
+          <div class="m-mini-bars">
+            <div class="m-mini"><i id="m-hunger" class="hunger"></i></div>
+            <div class="m-mini"><i id="m-thirst" class="thirst"></i></div>
+            <div class="m-mini"><i id="m-rad" class="rad"></i></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="m-quest" id="m-quest"></div>
+
+      <div class="m-controls">
+        <div class="joystick" id="joy-base">
+          <div class="joy-ring"></div>
+          <div class="joy-knob" id="joy-knob"></div>
+        </div>
+        <div class="action-pad">
+          <button id="btn-heal" class="act small" type="button">恢复</button>
+          <button id="btn-interact" class="act mid" type="button">互动</button>
+          <button id="btn-attack" class="act big" type="button">攻击</button>
+        </div>
+      </div>
+
+      <div class="m-nav" id="bottom-nav">
+        <button type="button" data-panel="inventory">背包</button>
+        <button type="button" data-panel="crafting">制作</button>
+        <button type="button" data-panel="quests">任务</button>
+        <button type="button" data-panel="storybook">故事</button>
+        <button type="button" data-panel="map">地图</button>
+        <button type="button" data-panel="menu">菜单</button>
+      </div>
+
+      <div id="toasts"></div>
+    </div>
+
+    <div id="title-screen">
+      <div class="m-title-bg"></div>
+      <div class="m-title-shade"></div>
+      <div class="m-title-content">
+        <div class="m-badge">手游版 v2.0.0 · 独立触屏工程</div>
+        <h1>末日生存者</h1>
+        <p>红色黎明之后，活下去。</p>
+        <div class="m-title-actions">
+          <button id="m-btn-new" class="m-btn primary" type="button">新游戏</button>
+          <button id="m-btn-continue" class="m-btn" type="button">继续游戏</button>
+          <button id="m-btn-storybook" class="m-btn" type="button">故事书</button>
+          <button id="m-btn-mods" class="m-btn" type="button">MOD 管理</button>
+          <button id="m-btn-help" class="m-btn" type="button">操作说明</button>
+        </div>
+        <div class="m-title-footer">独立手机端代码库 · 虚拟摇杆 / 点按移动 / 大按钮触控 · 素材由 Seedream 生成</div>
+      </div>
+    </div>
+
+    <div id="sheet" class="hidden">
+      <div class="sheet-card">
+        <div class="sheet-head">
+          <h2 id="sheet-title"></h2>
+          <button id="sheet-close" type="button">×</button>
+        </div>
+        <div id="sheet-body"></div>
+      </div>
+    </div>
+
+    <div id="dialogue" class="hidden">
+      <div class="m-dialogue-card">
+        <div class="m-dialogue-head">
+          <img src="assets/images/npc_merchant.jpg" alt="流浪商人">
+          <div><strong>流浪商人 · 老陈</strong><button id="dialogue-close" type="button">×</button></div>
+        </div>
+        <p id="dialogue-reply"></p>
+        <div class="m-topics" id="dialogue-topics"></div>
+        <div class="m-topics trade" id="dialogue-trade"></div>
+      </div>
+    </div>
+
+    <div id="death-screen" class="hidden">
+      <div class="m-death-card">
+        <h2>你倒下了</h2>
+        <p id="death-sub">废土不会记住每一个名字。</p>
+        <div class="m-death-actions">
+          <button id="btn-revive" class="m-btn primary" type="button">在营地醒来</button>
+          <button id="btn-load-auto" class="m-btn" type="button">读取自动存档</button>
+          <button id="btn-death-title" class="m-btn" type="button">返回标题</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

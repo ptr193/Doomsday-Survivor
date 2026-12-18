@@ -11,3 +11,6 @@ mods/global/*
 !mods/global/enabled.json
 !mods/global/official_test_pack/
 !mods/global/official_test_pack/**
+node_modules/
+.vite/
+dist/

@@ -1,0 +1,52 @@
+{
+  "id": "official_core",
+  "name": "官方核心扩展",
+  "version": "1.0.0",
+  "author": "Doomsday Survivor",
+  "description": "官方示例 MOD：新增战地口粮、配方、故事与任务。",
+  "items": {
+    "field_ration": {
+      "name": "战地口粮",
+      "type": "食物",
+      "glyph": "粮",
+      "desc": "官方 MOD 新增的压缩口粮，能快速恢复体力。",
+      "value": 10,
+      "effects": { "hunger": 50, "hp": 10 }
+    }
+  },
+  "recipes": [
+    {
+      "id": "r_field_ration",
+      "name": "战地口粮",
+      "output": "field_ration",
+      "count": 1,
+      "inputs": { "canned_food": 1, "berry": 2 },
+      "desc": "罐头 1 + 浆果 2"
+    }
+  ],
+  "stories": [
+    {
+      "id": "s_lighthouse",
+      "title": "灯塔守夜人",
+      "category": "MOD故事",
+      "author": "官方MOD",
+      "summary": "海岸线上最后一座灯塔，仍有人在点灯。",
+      "content": [
+        "海岸线的尽头有一座灯塔，灾后第七年仍然亮着。",
+        "守塔人从不说话，只在潮水退去时把灯油添满。",
+        "有人说他在等一艘永远不会靠岸的船。"
+      ]
+    }
+  ],
+  "quests": [
+    {
+      "id": "q_mod_ration",
+      "name": "MOD 试炼",
+      "desc": "制作 1 份战地口粮。",
+      "event": "craft",
+      "target": { "item": "field_ration" },
+      "need": 1,
+      "reward": { "xp": 50, "items": { "clean_water": 1 } }
+    }
+  ]
+}

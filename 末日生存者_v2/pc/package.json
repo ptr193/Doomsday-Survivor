@@ -1,0 +1,11 @@
+{
+  "name": "doomsday-survivor-pc",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "末日生存者 v2 PC 端独立工程（俯视角 2D，原生 ES Modules + Canvas 2D）",
+  "scripts": {
+    "start": "python3 -m http.server 8080",
+    "test": "node --test tests/*.test.js"
+  }
+}
