@@ -388,4 +388,42 @@ class CoreTest {
         es.update(0.016, p, game.world, game.data, hooks)
         assertTrue(es.telegraphs.isNotEmpty())
     }
+
+    @Test
+    fun testWorldPickupsStationsCompassAndQuickSlots() {
+        val files = loadAssetFiles()
+        val storage = MemoryStorage()
+        val game = Game()
+        game.init(files, "saves", storage)
+        game.newGame("阿兔", "world-test", "generate", StoryParams(mode = "pre"))
+        // 世界拾取物自动拾取
+        val woodBefore = game.player.countItem("wood")
+        game.spawnPickup("item", "wood", 2, game.player.x, game.player.y)
+        game.updatePickups()
+        assertEquals(woodBefore + 2, game.player.countItem("wood"))
+        val storyBefore = game.story.read.size
+        val unread = game.story.official.first { !game.story.read.contains(it.id) }
+        game.spawnPickup("story", unread.id, 1, game.player.x, game.player.y)
+        game.updatePickups()
+        assertTrue(game.story.read.size > storyBefore)
+
+        // 营地设施互动打开对应面板
+        val wb = game.stationPos("starting_area", "workbench")
+        game.player.x = wb.first; game.player.y = wb.second
+        val near = game.nearestInteractable()
+        assertEquals(Interactable.STATION, near.type)
+        game.interact()
+        assertEquals("crafting", game.panel)
+        game.panel = ""
+
+        // 任务指引
+        val compass = game.questCompass()
+        assertTrue(compass.valid)
+
+        // 快捷物品栏
+        game.player.addItem("bandage", 2, game.data)
+        assertEquals("bandage", game.quickSlotItem(0))
+        assertTrue(game.quickUse(0))
+        assertEquals(2, game.player.countItem("bandage"))
+    }
 }

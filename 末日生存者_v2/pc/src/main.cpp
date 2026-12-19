@@ -160,6 +160,10 @@ int main() {
             else if (IsKeyPressed(KEY_ESCAPE)) ui.openPanel("menu");
             else if (IsKeyPressed(KEY_E)) game.interact();
             else if (IsKeyPressed(KEY_F)) game.quickHeal();
+            else if (IsKeyPressed(KEY_ONE)) game.quickUse(0);
+            else if (IsKeyPressed(KEY_TWO)) game.quickUse(1);
+            else if (IsKeyPressed(KEY_THREE)) game.quickUse(2);
+            else if (IsKeyPressed(KEY_FOUR)) game.quickUse(3);
         }
         if (game.state == GameState::Title) {
             if (IsKeyPressed(KEY_ESCAPE) && ui.isModalOpen()) ui.closePanel();

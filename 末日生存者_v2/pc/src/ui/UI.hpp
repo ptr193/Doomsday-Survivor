@@ -44,6 +44,7 @@ public:
 
     // 对话商店
     bool shopOpen = false;
+    Game* gamePtr = nullptr;
 
     static std::string uiFontText() {
         return "末日生存者 红色黎明之后，活下去。 新游戏 继续游戏 故事书 MOD管理 操作说明 端游PC独立工程 引擎层资源层行为层 "
@@ -58,13 +59,14 @@ public:
                "交谈 探索 休息 采集 问候 打听消息 聊故事 夜间话题 告别 治疗 治疗辐射 任务 交易 购买 出售 广播 钓鱼指导 耕作建议 武器训练 冥想 训练 地图信息 情报 生存技巧 安全提示 地点提示 烹饪 研究 修理 制作服务 科技物品 "
                "接受治疗生命与体力已恢复 辐射已被清除 金币不足 任务已记录 完成服务 购买了 出售了 获得 发现新地点 发现新地形 故事书解锁 任务可领取 领取任务奖励 "
                "你倒下了 废土不会记住每一个名字 在营地醒来 读取自动存档 返回标题 你从营地醒来 "
-               "WASD移动 鼠标左键点击行走 右键或空格攻击 E互动 F快捷恢复 Tab背包 C制作 Q任务 B故事书 M地图 Esc菜单 按住右键或空格连续攻击 武器 弹药 空手 弹药不足 首领 冲锋 范围攻击 咆哮 闪现 闪避 阶段 种植 收获 浇水 除草 查看农田 选择 已选择 作物正在生长 请选择要种植的作物 9mm子弹 霰弹 5.56mm子弹 箭矢 空地 移动 攻击 互动 恢复 "
+               "WASD移动 鼠标左键点击行走 右键或空格攻击 E互动 F快捷恢复 Tab背包 C制作 Q任务 B故事书 M地图 Esc菜单 按住右键或空格连续攻击 武器 弹药 空手 弹药不足 首领 冲锋 范围攻击 咆哮 闪现 闪避 阶段 种植 收获 浇水 除草 查看农田 选择 已选择 作物正在生长 请选择要种植的作物 9mm子弹 霰弹 5.56mm子弹 箭矢 空地 移动 攻击 互动 恢复 工作台 告示板 目标 距离 拾取 故事残页 药 食 水 抗 快捷栏没有可用物品 发现补给与故事残页 靠近拾取 探索时惊动了附近的敌人 交付 领取 营地 研究所 格 数字1 2 3 4 战斗 探索 采集 制作 任务 生存 "
                "编号 名称 数量 描述 状态 进度 奖励 材料 产物 所需材料 拥有 目标 前置 分类 难度 "
                "第一 二 三 四 五 六 七 八 九 十 百 千 万 零 一二三四五六七八九 ";
     }
 
     void openPanel(const std::string& name) {
         activePanel = name;
+        if (gamePtr) gamePtr->panel = name;
         scroll = 0.0;
         activeField = -1;
         boundField = nullptr;
@@ -83,6 +85,7 @@ public:
 
     void closePanel() {
         activePanel.clear();
+        if (gamePtr) gamePtr->panel.clear();
         scroll = 0.0;
         activeField = -1;
         boundField = nullptr;
@@ -192,6 +195,9 @@ public:
 
     // ===== 主渲染入口 =====
     void render(Game& game, Renderer& r, AssetManager& assets, InputSystem& input, double dt) {
+        gamePtr = &game;
+        if (!game.panel.empty() && activePanel.empty()) openPanel(game.panel);
+        else if (game.panel.empty() && !activePanel.empty()) { activePanel.clear(); scroll = 0.0; activeField = -1; boundField = nullptr; }
         clickConsumed = false;
         activeClip = {0, 0, 0, 0};
         modalOpen = false;
@@ -334,6 +340,26 @@ public:
             DrawRectangleRounded({bx2 - 10.0f * s, by2 - 4.0f * s, bw2 + 20.0f * s, 34.0f * s}, 0.25f, 6, Color{20, 12, 10, 230});
             r.textCentered(boss->name + "  Lv." + std::to_string(boss->level) + "  阶段 " + std::to_string(boss->phase), r.width / 2.0f, by2 - 1.0f * s, 13.0f * s, Color{255, 180, 160, 255});
             r.bar({bx2, by2 + 19.0f * s, bw2, 7.0f * s}, static_cast<float>(boss->hp / std::max(1.0, boss->maxHp)), Color{255, 90, 60, 255});
+        }
+
+        // 任务指引文字
+        auto comp = game.questCompass();
+        if (comp.valid) {
+            double dist = std::hypot(comp.x - p.x, comp.y - p.y) / World::TILE;
+            std::string txt = "目标：" + comp.label + " · 距离 " + std::to_string(static_cast<int>(dist)) + " 格";
+            float cw2 = r.textWidth(txt, 13.0f * s) + 24.0f * s;
+            DrawRectangleRounded({r.width / 2.0f - cw2 / 2.0f, 88.0f * s, cw2, 26.0f * s}, 0.5f, 6, Color{20, 16, 12, 215});
+            r.textCentered(txt, r.width / 2.0f, 93.0f * s, 13.0f * s, Color{255, 224, 150, 255});
+        }
+
+        // 快捷物品栏（1-4）
+        float qsW = 78.0f * s, qsH = 30.0f * s, qsGap = 6.0f * s;
+        float qsTotal = (qsW + qsGap) * 4.0f - qsGap;
+        float qsX = r.width / 2.0f - qsTotal / 2.0f;
+        float qsY = r.height - 120.0f * s;
+        for (int i = 0; i < 4; ++i) {
+            std::string qlabel = std::to_string(i + 1) + " " + game.quickSlotLabel(i);
+            if (btn(r, {qsX + i * (qsW + qsGap), qsY, qsW, qsH}, qlabel, true, false, 12.0f * s)) game.quickUse(i);
         }
 
         // 底部快捷栏

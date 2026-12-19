@@ -383,6 +383,46 @@ int main() {
         CHECK(!tes.telegraphs.empty());
     }
 
+
+    // 14. 世界拾取物、营地设施、任务指引、快捷栏
+    {
+        std::string saveDir4 = (std::filesystem::temp_directory_path() / "ds_test_world").string();
+        std::filesystem::remove_all(saveDir4);
+        Game wg;
+        wg.init(root, saveDir4);
+        StoryParams wp;
+        wp.mode = "pre"; wp.goodness = 60; wp.brightness = 60; wp.richness = 50; wp.coherence = 70; wp.horror = "none";
+        wg.newGame("世界测试", "world-cpp", "generate", wp);
+        int woodBefore = wg.player.countItem("wood");
+        wg.spawnPickup("item", "wood", 2, wg.player.x, wg.player.y);
+        wg.updatePickups(0.016);
+        CHECK(wg.player.countItem("wood") == woodBefore + 2);
+        size_t readBefore = wg.story.read.size();
+        for (const auto& st : wg.story.official) {
+            if (!wg.story.read.count(st.id)) {
+                wg.spawnPickup("story", st.id, 1, wg.player.x, wg.player.y);
+                break;
+            }
+        }
+        wg.updatePickups(0.016);
+        CHECK(wg.story.read.size() > readBefore);
+
+        auto wb = wg.stationPos("starting_area", "workbench");
+        wg.player.x = wb.first; wg.player.y = wb.second;
+        Interactable nearStation = wg.nearestInteractable();
+        CHECK(nearStation.type == Interactable::Station);
+        wg.interact();
+        CHECK(wg.panel == "crafting");
+        wg.panel.clear();
+        CHECK(wg.questCompass().valid);
+
+        wg.player.addItem("bandage", 2, wg.data);
+        CHECK(wg.quickSlotItem(0) == "bandage");
+        int bandBefore = wg.player.countItem("bandage");
+        CHECK(wg.quickUse(0));
+        CHECK(wg.player.countItem("bandage") == bandBefore - 1);
+    }
+
     std::cout << "passed=" << gPassed << " failed=" << gFailed << "\n";
     return gFailed == 0 ? 0 : 1;
 }

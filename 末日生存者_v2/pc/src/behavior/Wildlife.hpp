@@ -92,7 +92,8 @@ public:
     bool playerAttack(Player& player, const GameData& data,
                       const std::function<bool(const std::string&, int)>& giveItem,
                       const std::function<void(double, double, const std::string&, const std::string&)>& addFloater,
-                      double angleRange = 1.25, double range = 82.0) {
+                      double angleRange = 1.25, double range = 82.0,
+                      const std::function<void(double, double, const std::string&, int)>& dropLoot = nullptr) {
         bool hitAny = false;
         for (auto& a : animals) {
             double dx = a.x - player.x;
@@ -116,7 +117,10 @@ public:
                         int mn = range.size() > 0 ? range[0] : 0;
                         int mx = range.size() > 1 ? range[1] : mn;
                         int cnt = mn + static_cast<int>(noise::rand01(rng) * (mx - mn + 1));
-                        if (cnt > 0 && data.items.count(item) && giveItem) giveItem(item, cnt);
+                        if (cnt > 0 && data.items.count(item)) {
+                            if (dropLoot) dropLoot(a.x, a.y, item, cnt);
+                            else if (giveItem) giveItem(item, cnt);
+                        }
                     }
                 }
                 player.gainXp(6);

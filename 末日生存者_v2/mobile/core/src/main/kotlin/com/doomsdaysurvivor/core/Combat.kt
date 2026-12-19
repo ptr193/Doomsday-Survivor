@@ -70,6 +70,7 @@ interface CombatHooks {
     fun addParticleBurst(x: Double, y: Double, count: Int, kind: String) {}
     fun addTracer(x1: Double, y1: Double, x2: Double, y2: Double, kind: String) {}
     fun shake(amount: Double) {}
+    fun dropLoot(x: Double, y: Double, itemId: String, count: Int): Boolean = giveItem(itemId, count)
 }
 
 class EnemySystem {
@@ -303,7 +304,7 @@ class EnemySystem {
         enemies.removeAll { it.dead }
     }
 
-    fun applyLoot(def: EnemyDef, data: GameData, hooks: CombatHooks, rngState: UIntArray) {
+    fun applyLoot(def: EnemyDef, data: GameData, hooks: CombatHooks, rngState: UIntArray, dropX: Double, dropY: Double) {
         if (NoiseUtil.rand01(rngState) * 100.0 > def.lootChance) return
         for ((key, arr) in def.lootTable) {
             if (arr.size < 2) continue
@@ -319,11 +320,11 @@ class EnemySystem {
                 }
             }
             val count = minC + (NoiseUtil.rand01(rngState) * (maxC - minC + 1)).toInt()
-            if (count > 0) hooks.giveItem(itemId, count)
+            if (count > 0) hooks.dropLoot(dropX + (NoiseUtil.rand01(rngState) - 0.5) * 30.0, dropY + (NoiseUtil.rand01(rngState) - 0.5) * 30.0, itemId, count)
         }
         if (def.id in setOf("scavenger", "raider_elite", "raider_commander") && NoiseUtil.rand01(rngState) < 0.45) {
             val ammo = if (def.id == "raider_commander") "ammo_556" else "ammo_9mm"
-            if (data.items.containsKey(ammo)) hooks.giveItem(ammo, 3)
+            if (data.items.containsKey(ammo)) hooks.dropLoot(dropX + 14.0, dropY - 8.0, ammo, 3)
         }
     }
 
@@ -383,7 +384,7 @@ class EnemySystem {
             if (levels > 0) hooks.addFloater(player.x, player.y - 34, "升级！Lv.${player.level}", "levelup")
             data.enemies[e.type]?.let { d ->
                 val local = uintArrayOf((rng[0].toInt() + e.uid * 7919).toUInt())
-                applyLoot(d, data, hooks, local)
+                applyLoot(d, data, hooks, local, e.x, e.y)
             }
             hooks.addParticleBurst(e.x, e.y, 10, "death")
             hooks.onEnemyKilled(e)

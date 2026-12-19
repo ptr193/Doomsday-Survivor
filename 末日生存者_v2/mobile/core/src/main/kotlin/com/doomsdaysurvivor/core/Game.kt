@@ -22,6 +22,10 @@ data class ParticleMsg(
     var life: Double = 0.5, var maxLife: Double = 0.5, var size: Double = 3.0, var kind: String = "spark",
 )
 
+data class PickupMsg(
+    var id: Int, var kind: String, var targetId: String, var count: Int, var x: Double, var y: Double,
+)
+
 data class TracerMsg(
     var x1: Double, var y1: Double, var x2: Double, var y2: Double,
     var life: Double = 0.12, var maxLife: Double = 0.12, var kind: String = "bullet",
@@ -44,6 +48,7 @@ data class Interactable(
         const val LOCATION = 3
         const val REST = 4
         const val FARM = 5
+        const val STATION = 6
     }
 }
 
@@ -85,6 +90,9 @@ class Game {
     val tracers = ArrayList<TracerMsg>()
     var screenShake: Double = 0.0
     var selectedCrop: String = "rice"
+    val pickups = ArrayList<PickupMsg>()
+    var nextPickupId: Int = 1
+    var stepTimer: Double = 0.0
     val settings = linkedMapOf("audio" to true, "haptics" to true)
     val rng = uintArrayOf(1234567u)
     var assetRoot: String = "assets"
@@ -164,7 +172,8 @@ class Game {
         farm.seedEmptyPlots(listOf("starting_area", "abandoned_farm", "farmhouse"))
         enemies.reset()
         wildlife.reset()
-        particles.clear(); tracers.clear(); screenShake = 0.0; selectedCrop = "rice"
+        particles.clear(); tracers.clear(); pickups.clear(); nextPickupId = 1; stepTimer = 0.0
+        screenShake = 0.0; selectedCrop = "rice"
         metNpcs.clear()
         npcMemory.clear()
         labLooted = false
@@ -239,6 +248,11 @@ class Game {
             player.dir = atan2(vy, vx)
             player.moving = true
             player.walkPhase += dt * 12.0
+            stepTimer -= dt
+            if (stepTimer <= 0.0) {
+                stepTimer = 0.22
+                addParticle(player.x, player.y + 10.0, "dust")
+            }
         } else {
             player.moving = false
         }
@@ -264,6 +278,7 @@ class Game {
 
         enemies.update(dt, player, world, data, hooks())
         wildlife.update(dt, player, world, data)
+        updatePickups()
         if (clock.day != day) onNewDay()
 
         autosaveTimer -= dt
@@ -400,6 +415,122 @@ class Game {
         tracers.add(TracerMsg(x1, y1, x2, y2, 0.12, 0.12, kind))
     }
 
+    // ===== 世界拾取物 / 营地设施 / 任务指引 / 快捷物品栏 =====
+    fun spawnPickup(kind: String, targetId: String, count: Int, x: Double, y: Double) {
+        pickups.add(PickupMsg(nextPickupId++, kind, targetId, count,
+            x.coerceIn(20.0, World.WORLD_W - 20.0), y.coerceIn(20.0, World.WORLD_H - 20.0)))
+    }
+
+    fun updatePickups() {
+        val it = pickups.iterator()
+        while (it.hasNext()) {
+            val pk = it.next()
+            if (hypot(pk.x - player.x, pk.y - player.y) > 46.0) continue
+            if (pk.kind == "story") {
+                val s = story.find(pk.targetId)
+                val first = !story.read.contains(pk.targetId)
+                story.markRead(pk.targetId)
+                if (first) {
+                    player.stats["storiesRead"] = (player.stats["storiesRead"] ?: 0) + 1
+                    notifyReady(quests.handleEvent("read_document", pk.targetId))
+                }
+                toast("发现故事残页：《${s?.title ?: pk.targetId}》", "story")
+                addParticleBurst(pk.x, pk.y, 8, "blink")
+                it.remove()
+            } else {
+                if (!player.addItem(pk.targetId, pk.count, data)) continue
+                val name = data.items[pk.targetId]?.name ?: pk.targetId
+                toast("拾取 $name ×${pk.count}")
+                notifyReady(quests.handleEvent("collect_items", pk.targetId, pk.count))
+                addParticleBurst(pk.x, pk.y, 5, "warn")
+                it.remove()
+            }
+        }
+    }
+
+    fun stationPos(locId: String, station: String): Pair<Double, Double> {
+        val loc = world.locations[locId] ?: return player.x to player.y
+        val bx = loc.x * World.LOC_SCALE
+        val by = loc.y * World.LOC_SCALE
+        return when (station) {
+            "workbench" -> (bx - 74.0) to (by - 46.0)
+            "questboard" -> bx to (by - 86.0)
+            else -> bx to by
+        }
+    }
+
+    data class CompassTarget(var valid: Boolean = false, var x: Double = 0.0, var y: Double = 0.0, var label: String = "")
+
+    fun questCompass(): CompassTarget {
+        val best = CompassTarget()
+        var bestD = 1e18
+        fun consider(x: Double, y: Double, label: String) {
+            val d = hypot(x - player.x, y - player.y)
+            if (d < bestD) { bestD = d; best.valid = true; best.x = x; best.y = y; best.label = label }
+        }
+        for ((qid, q) in data.quests) {
+            val st = quests.states[qid] ?: continue
+            if (st.status != "active" && st.status != "ready") continue
+            if (st.status == "ready") {
+                if (q.giverNpc.isNotEmpty() && data.npcs.containsKey(q.giverNpc)) {
+                    val pos = npcWorldPos(q.giverNpc)
+                    consider(pos.first, pos.second, "交付：${q.name}")
+                } else world.locations["starting_area"]?.let { consider(it.x * World.LOC_SCALE, it.y * World.LOC_SCALE, "领取：${q.name}") }
+                continue
+            }
+            for (o in q.objectives) {
+                if (quests.progress(qid, o.id) >= o.required) continue
+                when {
+                    (o.type == "explore_location" || o.type == "discover_locations") && o.target != "any" && o.target != "safe" && world.locations.containsKey(o.target) -> {
+                        val loc = world.locations[o.target]!!
+                        consider(loc.x * World.LOC_SCALE, loc.y * World.LOC_SCALE, "${q.name} · ${loc.name}")
+                    }
+                    o.type == "talk_npc" || o.type == "meet_npcs" || o.type == "deliver_items" -> {
+                        val nid = if (o.type == "deliver_items") "doctor_li" else if (o.target != "any") o.target else q.giverNpc
+                        if (nid.isNotEmpty() && data.npcs.containsKey(nid)) {
+                            val pos = npcWorldPos(nid)
+                            consider(pos.first, pos.second, "${q.name} · ${data.npcs[nid]?.name}")
+                        }
+                    }
+                    o.type == "read_document" && world.locations.containsKey("research_lab") -> {
+                        val loc = world.locations["research_lab"]!!
+                        consider(loc.x * World.LOC_SCALE, loc.y * World.LOC_SCALE, "${q.name} · 研究所")
+                    }
+                    o.type in setOf("craft_item", "plant_crops", "farm_action", "harvest_crops", "collect_items") && world.locations.containsKey("starting_area") -> {
+                        val loc = world.locations["starting_area"]!!
+                        consider(loc.x * World.LOC_SCALE, loc.y * World.LOC_SCALE, "${q.name} · 营地")
+                    }
+                }
+            }
+        }
+        return best
+    }
+
+    fun quickSlotItem(slot: Int): String {
+        val groups = listOf(
+            listOf("first_aid_kit", "medkit", "medicine", "bandage", "rare_herbs"),
+            listOf("cooked_food", "canned_food", "food", "energy_bar", "jerky", "berry"),
+            listOf("clean_water", "water"),
+            listOf("radiation_pills", "antirad", "medicine"),
+        )
+        if (slot !in 0..3) return ""
+        return groups[slot].firstOrNull { player.countItem(it) > 0 } ?: ""
+    }
+
+    fun quickSlotLabel(slot: Int): String {
+        val names = listOf("药", "食", "水", "抗")
+        val id = quickSlotItem(slot)
+        val cnt = if (id.isEmpty()) 0 else player.countItem(id)
+        return "${names[slot]} $cnt"
+    }
+
+    fun quickUse(slot: Int): Boolean {
+        val id = quickSlotItem(slot)
+        if (id.isEmpty()) { toast("快捷栏没有可用物品", "info"); return false }
+        useItem(id)
+        return true
+    }
+
     fun nearestInteractable(): Interactable {
         val best = Interactable()
         best.dist = 1e9
@@ -425,6 +556,13 @@ class Game {
                 else -> "查看农田：$cname"
             }
             consider(Interactable.FARM, plot.id.toString(), label, pos.first, pos.second, 76.0)
+        }
+        for (campId in listOf("starting_area", "survivor_camp")) {
+            if (!world.locations.containsKey(campId)) continue
+            val wb = stationPos(campId, "workbench")
+            consider(Interactable.STATION, "workbench", "工作台：制作", wb.first, wb.second, 66.0)
+            val qb = stationPos(campId, "questboard")
+            consider(Interactable.STATION, "questboard", "告示板：任务", qb.first, qb.second, 66.0)
         }
         for ((id, loc) in world.locations) {
             val lx = loc.x * World.LOC_SCALE
@@ -461,6 +599,10 @@ class Game {
             }
             Interactable.REST -> restAt(target.id)
             Interactable.LOCATION -> exploreLocation(target.id)
+            Interactable.STATION -> {
+                if (target.id == "workbench") panel = "crafting"
+                else if (target.id == "questboard") panel = "quests"
+            }
             Interactable.FARM -> {
                 val plotId = target.id.toIntOrNull() ?: return
                 val plot = farm.plots.firstOrNull { it.id == plotId } ?: return
@@ -487,16 +629,44 @@ class Game {
         }
         world.explored.add(id)
         notifyReady(quests.handleEvent("explore_location", id))
-        var count = 0
+        val lx = loc.x * World.LOC_SCALE
+        val ly = loc.y * World.LOC_SCALE
+        val storyId = story.official.firstOrNull { !story.read.contains(it.id) }?.id
+        if (storyId != null) spawnPickup("story", storyId, 1, lx + 46.0, ly - 24.0)
+        var spawned = 0
         for ((res, n) in loc.resources) {
+            if (spawned >= 2) break
             if (n > 0 && data.items.containsKey(res)) {
-                val amt = min(n, 3)
-                if (giveItem(res, amt)) count += amt
+                val ox = if (spawned == 0) -50.0 else 32.0
+                val oy = if (spawned == 0) -28.0 else 48.0
+                spawnPickup("item", res, min(n, 3), lx + ox, ly + oy)
+                spawned++
+            }
+        }
+        if (loc.safetyLevel <= 6) {
+            val terrain = world.terrainAt(lx, ly, data)
+            val list = data.terrains[terrain]?.enemies ?: emptyList()
+            if (list.isNotEmpty()) {
+                val ambush = 2 + if (NoiseUtil.rand01(rng) < 0.4) 1 else 0
+                var spawnedEnemies = 0
+                repeat(ambush) {
+                    val et = list[(NoiseUtil.rand01(rng) * list.size).toInt() % list.size]
+                    val def = data.enemies[et]
+                    if (def != null && !def.boss) {
+                        val a = NoiseUtil.rand01(rng) * 6.2831853
+                        enemies.enemies.add(enemies.spawn(et, lx + cos(a) * 130.0, ly + sin(a) * 130.0, data))
+                        spawnedEnemies++
+                    }
+                }
+                if (spawnedEnemies > 0) {
+                    toast("探索时惊动了附近的敌人！", "danger")
+                    screenShake = max(screenShake, 0.15)
+                }
             }
         }
         clock.totalSeconds += 3600.0
         player.gainXp(8)
-        toast("探索了 ${loc.name}，获得 $count 份物资。", "good")
+        toast("探索了 ${loc.name}，发现补给与故事残页（靠近拾取）。", "good")
         save("auto")
     }
 
@@ -662,6 +832,10 @@ class Game {
         override fun addParticleBurst(x: Double, y: Double, count: Int, kind: String) = this@Game.addParticleBurst(x, y, count, kind)
         override fun addTracer(x1: Double, y1: Double, x2: Double, y2: Double, kind: String) = this@Game.addTracer(x1, y1, x2, y2, kind)
         override fun shake(amount: Double) { screenShake = max(screenShake, amount) }
+        override fun dropLoot(x: Double, y: Double, itemId: String, count: Int): Boolean {
+            spawnPickup("item", itemId, count, x, y)
+            return true
+        }
     }
 
         fun openDialogue(npcId: String) {
@@ -958,6 +1132,7 @@ class Game {
         selectedCrop = Json.str(j, "selectedCrop", "rice")
         if (!data.crops.containsKey(selectedCrop)) selectedCrop = "rice"
         particles.clear(); tracers.clear(); screenShake = 0.0
+        pickups.clear(); nextPickupId = 1; stepTimer = 0.0
         enemies.reset()
         wildlife.reset()
         metNpcs.clear()

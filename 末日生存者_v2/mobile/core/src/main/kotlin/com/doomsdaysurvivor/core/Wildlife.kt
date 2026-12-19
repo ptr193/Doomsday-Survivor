@@ -105,7 +105,7 @@ class WildlifeSystem {
                         val mn = range.getOrNull(0) ?: 0
                         val mx = range.getOrNull(1) ?: mn
                         val cnt = mn + (NoiseUtil.rand01(rng) * (mx - mn + 1)).toInt()
-                        if (cnt > 0 && data.items.containsKey(item)) hooks.giveItem(item, cnt)
+                        if (cnt > 0 && data.items.containsKey(item)) hooks.dropLoot(a.x, a.y, item, cnt)
                     }
                 }
                 player.gainXp(6)

@@ -517,6 +517,83 @@ class GameView(
             }
         }
 
+        // 世界拾取物（战利品 / 故事残页）
+        for (pk in game.pickups) {
+            val px = pk.x.toFloat(); val py = pk.y.toFloat()
+            if (abs(px - camX) > vw / 2 + 60 || abs(py - camY) > vh / 2 + 60) continue
+            val pulse = 0.5f + sin(timeSec * 5.0 + pk.id).toFloat() * 0.25f
+            paint.style = Paint.Style.FILL
+            if (pk.kind == "story") {
+                paint.color = Color.argb((50 + pulse * 50).toInt(), 217, 179, 255)
+                c.drawCircle(px, py, (16f + pulse * 6f) * s, paint)
+                paint.color = 0xFFF0E6D2.toInt()
+                c.drawRect(px - 8f * s, py - 10f * s, px + 8f * s, py + 10f * s, paint)
+                stroke.color = 0xFF786450.toInt(); stroke.strokeWidth = 1.5f * s
+                c.drawRect(px - 8f * s, py - 10f * s, px + 8f * s, py + 10f * s, stroke)
+            } else {
+                paint.color = Color.argb((40 + pulse * 45).toInt(), 255, 210, 94)
+                c.drawCircle(px, py, (13f + pulse * 5f) * s, paint)
+                fillRound(c, RectF(px - 9f * s, py - 9f * s, px + 9f * s, py + 9f * s), 4f * s, 0xFF8C6432.toInt())
+                strokeRound(c, RectF(px - 9f * s, py - 9f * s, px + 9f * s, py + 9f * s), 4f * s, 0xDCFFDC8C.toInt(), 1.5f * s)
+                paint.color = 0xFFFFE696.toInt()
+                c.drawCircle(px, py, 3f * s, paint)
+            }
+        }
+
+        // 营地设施：工作台 / 告示板
+        for (campId in listOf("starting_area", "survivor_camp")) {
+            if (!game.world.locations.containsKey(campId)) continue
+            val wb = game.stationPos(campId, "workbench")
+            val wx = wb.first.toFloat(); val wy = wb.second.toFloat()
+            if (abs(wx - camX) < vw / 2 + 80 && abs(wy - camY) < vh / 2 + 80) {
+                fillRound(c, RectF(wx - 26f * s, wy - 10f * s, wx + 26f * s, wy + 10f * s), 5f * s, 0xFF684A2C.toInt())
+                strokeRound(c, RectF(wx - 26f * s, wy - 10f * s, wx + 26f * s, wy + 10f * s), 5f * s, 0xFF3C2A1A.toInt(), 1.5f * s)
+                stroke.color = 0xFFB4B4BE.toInt(); stroke.strokeWidth = 3f * s
+                c.drawLine(wx - 14f * s, wy - 10f * s, wx - 8f * s, wy - 26f * s, stroke)
+                stroke.color = 0xFFC8A05A.toInt()
+                c.drawLine(wx + 8f * s, wy - 10f * s, wx + 14f * s, wy - 24f * s, stroke)
+                drawTextCenter(c, "工作台", wx, wy + 14f * s, 11f * s, 0xDCFFDCA0.toInt())
+            }
+            val qb = game.stationPos(campId, "questboard")
+            val qx = qb.first.toFloat(); val qy = qb.second.toFloat()
+            if (abs(qx - camX) < vw / 2 + 80 && abs(qy - camY) < vh / 2 + 80) {
+                paint.color = 0xFF503A24.toInt()
+                c.drawRect(qx - 4f * s, qy - 4f * s, qx + 4f * s, qy + 22f * s, paint)
+                fillRound(c, RectF(qx - 22f * s, qy - 28f * s, qx + 22f * s, qy - 2f * s), 3f * s, 0xFF7A5A34.toInt())
+                paint.color = 0xFFEBE1C8.toInt()
+                c.drawRect(qx - 16f * s, qy - 23f * s, qx - 2f * s, qy - 7f * s, paint)
+                c.drawRect(qx + 2f * s, qy - 23f * s, qx + 16f * s, qy - 7f * s, paint)
+                drawTextCenter(c, "告示板", qx, qy + 24f * s, 11f * s, 0xDCFFDCA0.toInt())
+            }
+        }
+
+        // 任务指引信标与箭头
+        val compass = game.questCompass()
+        if (compass.valid) {
+            val tx = compass.x.toFloat(); val ty = compass.y.toFloat()
+            if (abs(tx - camX) < vw / 2 + 60 && abs(ty - camY) < vh / 2 + 60) {
+                val pulse = 0.5f + sin(timeSec * 4.0).toFloat() * 0.3f
+                paint.style = Paint.Style.FILL
+                paint.color = Color.argb((35 + pulse * 35).toInt(), 255, 210, 94)
+                c.drawCircle(tx, ty, (28f + pulse * 10f) * s, paint)
+                stroke.color = Color.argb(190, 255, 210, 94); stroke.strokeWidth = 2f * s
+                c.drawCircle(tx, ty, 24f * s, stroke)
+                c.drawLine(tx, ty - 30f * s, tx, ty - 96f * s, stroke)
+            }
+            val ang = atan2(compass.y - game.player.y, compass.x - game.player.x)
+            val ax = (game.player.x + cos(ang) * 46.0).toFloat()
+            val ay = (game.player.y + sin(ang) * 46.0).toFloat()
+            val tipX = ax + cos(ang).toFloat() * 12f * s
+            val tipY = ay + sin(ang).toFloat() * 12f * s
+            val path = Path()
+            path.moveTo(tipX, tipY)
+            path.lineTo(ax + cos(ang + 2.4).toFloat() * 8f * s, ay + sin(ang + 2.4).toFloat() * 8f * s)
+            path.lineTo(ax + cos(ang - 2.4).toFloat() * 8f * s, ay + sin(ang - 2.4).toFloat() * 8f * s)
+            path.close()
+            paint.color = Color.argb(220, 255, 210, 94)
+            c.drawPath(path, paint)
+        }
+
         // 资源点
         for (ty in ty0 - 1..ty1 + 1) {
             for (tx in tx0 - 1..tx1 + 1) {
@@ -607,6 +684,7 @@ class GameView(
                 "death" -> Color.rgb(120, 30, 30)
                 "blink" -> Color.rgb(180, 140, 255)
                 "warn" -> Color.rgb(255, 210, 94)
+                "dust" -> Color.rgb(190, 170, 140)
                 else -> Color.rgb(255, 220, 160)
             }
             paint.color = Color.argb((alpha * 255).toInt(), Color.red(col), Color.green(col), Color.blue(col))
@@ -826,6 +904,25 @@ class GameView(
         c.drawCircle(hx, hy, 9f * s, paint)
         paint.color = 0xFFD8B08C.toInt()
         c.drawCircle(hx + cos(p.dir).toFloat() * 3f * s, hy + sin(p.dir).toFloat() * 3f * s, 4.5f * s, paint)
+        // 手持武器
+        val wid = p.equipment["weapon"] ?: ""
+        val wdef = game.data.items[wid]
+        if (wdef != null) {
+            val ranged = wid == "bow" || wdef.ammoType.isNotEmpty()
+            var swing = p.dir
+            if (!ranged && p.attackTimer > 0.0) swing += 0.9 - (p.attackTimer / 0.22) * 1.8
+            val whx = x + cos(swing).toFloat() * 14f * s
+            val why = y + sin(swing).toFloat() * 14f * s
+            if (ranged) {
+                stroke.color = 0xFF3C3732.toInt(); stroke.strokeWidth = 4f * s
+                c.drawLine(whx, why, whx + cos(swing).toFloat() * 24f * s, why + sin(swing).toFloat() * 24f * s, stroke)
+                paint.color = 0xFFA08C6E.toInt()
+                c.drawCircle(whx, why, 4f * s, paint)
+            } else {
+                stroke.color = 0xFFD2D2DC.toInt(); stroke.strokeWidth = 3.5f * s
+                c.drawLine(whx, why, whx + cos(swing).toFloat() * 28f * s, why + sin(swing).toFloat() * 28f * s, stroke)
+            }
+        }
         stroke.color = 0xA6FFE6AA.toInt(); stroke.strokeWidth = 2f * s
         c.drawLine(x + cos(p.dir).toFloat() * 17f * s, y + sin(p.dir).toFloat() * 17f * s,
             x + cos(p.dir).toFloat() * 24f * s, y + sin(p.dir).toFloat() * 24f * s, stroke)
@@ -962,6 +1059,26 @@ class GameView(
         }
         drawTextCenter(c, "左下摇杆移动 · 点击地面行走 · 右下按钮操作", vw / 2f, vh - 66f * s, 11f * s, 0x99A89A86.toInt())
 
+        // 任务指引文字
+        val comp = game.questCompass()
+        if (comp.valid) {
+            val dist = hypot(comp.x - game.player.x, comp.y - game.player.y) / World.TILE
+            val txt = "目标：${comp.label} · 距离 ${dist.toInt()} 格"
+            val cw = textWidth(txt, 13f * s) + 24f * s
+            fillRound(c, RectF(vw / 2f - cw / 2f, 86f * s, vw / 2f + cw / 2f, 112f * s), 12f * s, 0xD714100C.toInt())
+            drawTextCenter(c, txt, vw / 2f, 91f * s, 13f * s, 0xFFFFE096.toInt())
+        }
+        // 快捷物品栏（点击使用）
+        val qsW = 78f * s; val qsH = 28f * s; val qsGap = 6f * s
+        val qsTotal = (qsW + qsGap) * 4f - qsGap
+        var qsX = vw / 2f - qsTotal / 2f
+        val qsY = vh - 122f * s
+        for (i in 0 until 4) {
+            button(c, RectF(qsX, qsY, qsX + qsW, qsY + qsH), "${i + 1} ${game.quickSlotLabel(i)}", true, false, 12f * s) {
+                game.quickUse(i)
+            }
+            qsX += qsW + qsGap
+        }
         // 武器与弹药
         val winfo = "武器：" + game.weaponInfo()
         val ww = textWidth(winfo, 13f * s) + 22f * s

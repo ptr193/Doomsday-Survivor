@@ -62,6 +62,7 @@ struct CombatHooks {
     std::function<void(double, double, int, const std::string&)> addParticleBurst;
     std::function<void(double, double, double, double, const std::string&)> addTracer;
     std::function<void(double)> shake;
+    std::function<void(double, double, const std::string&, int)> dropLoot;
 };
 
 class EnemySystem {
@@ -347,7 +348,7 @@ public:
         enemies.erase(std::remove_if(enemies.begin(), enemies.end(), [](const EnemyInstance& e) { return e.dead; }), enemies.end());
     }
 
-    void applyLoot(const EnemyDef& def, const GameData& data, const CombatHooks& hooks, uint32_t& rngState) {
+    void applyLoot(const EnemyDef& def, const GameData& data, const CombatHooks& hooks, uint32_t& rngState, double dropX, double dropY) {
         if (noise::rand01(rngState) * 100.0 > def.loot_chance) return;
         for (auto it = def.loot_table.begin(); it != def.loot_table.end(); ++it) {
             if (!it.value().is_array() || it.value().size() < 2) continue;
@@ -366,12 +367,18 @@ public:
                 else continue;
             }
             int count = minC + static_cast<int>(noise::rand01(rngState) * (maxC - minC + 1));
-            if (count > 0 && hooks.giveItem) hooks.giveItem(itemId, count);
+            if (count > 0) {
+                if (hooks.dropLoot) hooks.dropLoot(dropX + (noise::rand01(rngState) - 0.5) * 30.0, dropY + (noise::rand01(rngState) - 0.5) * 30.0, itemId, count);
+                else if (hooks.giveItem) hooks.giveItem(itemId, count);
+            }
         }
         // 人形敌人额外掉落弹药
         if ((def.id == "scavenger" || def.id == "raider_elite" || def.id == "raider_commander") && noise::rand01(rngState) < 0.45) {
             const char* ammo = def.id == "raider_commander" ? "ammo_556" : "ammo_9mm";
-            if (data.items.count(ammo) && hooks.giveItem) hooks.giveItem(ammo, 3);
+            if (data.items.count(ammo)) {
+                if (hooks.dropLoot) hooks.dropLoot(dropX + 14.0, dropY - 8.0, ammo, 3);
+                else if (hooks.giveItem) hooks.giveItem(ammo, 3);
+            }
         }
     }
 
@@ -445,7 +452,7 @@ public:
             auto dit = data.enemies.find(e.type);
             if (dit != data.enemies.end()) {
                 uint32_t local = rng + static_cast<uint32_t>(e.uid * 7919);
-                applyLoot(dit->second, data, hooks, local);
+                applyLoot(dit->second, data, hooks, local, e.x, e.y);
             }
             if (hooks.addParticleBurst) hooks.addParticleBurst(e.x, e.y, 10, "death");
             if (hooks.onEnemyKilled) hooks.onEnemyKilled(e);

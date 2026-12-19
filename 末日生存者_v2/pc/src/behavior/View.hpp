@@ -162,6 +162,71 @@ public:
             }
         }
 
+        // 世界拾取物（战利品 / 故事残页）
+        for (const auto& pk : game.pickups) {
+            float px = static_cast<float>(pk.x);
+            float py = static_cast<float>(pk.y);
+            if (std::fabs(px - camX) > r.width / 2 + 60 || std::fabs(py - camY) > r.height / 2 + 60) continue;
+            float pulse = 0.5f + std::sin(static_cast<float>(time_) * 5.0f + pk.id) * 0.25f;
+            if (pk.kind == "story") {
+                DrawCircle(static_cast<int>(px), static_cast<int>(py), 16.0f + pulse * 6.0f, Color{217, 179, 255, static_cast<unsigned char>(50 + pulse * 50)});
+                DrawRectangle(static_cast<int>(px - 8), static_cast<int>(py - 10), 16, 20, Color{240, 230, 210, 255});
+                DrawRectangleLines(static_cast<int>(px - 8), static_cast<int>(py - 10), 16, 20, Color{120, 100, 80, 255});
+                DrawLineEx({px - 4, py - 4}, {px + 4, py - 4}, 1.5f, Color{120, 100, 80, 255});
+                DrawLineEx({px - 4, py}, {px + 4, py}, 1.5f, Color{120, 100, 80, 255});
+            } else {
+                DrawCircle(static_cast<int>(px), static_cast<int>(py), 13.0f + pulse * 5.0f, Color{255, 210, 94, static_cast<unsigned char>(40 + pulse * 45)});
+                DrawRectangleRounded({px - 9, py - 9, 18, 18}, 0.3f, 5, Color{140, 100, 50, 255});
+                DrawRectangleRoundedLinesEx({px - 9, py - 9, 18, 18}, 0.3f, 5, 1.5f, Color{255, 220, 140, 220});
+                DrawCircle(static_cast<int>(px), static_cast<int>(py), 3.0f, Color{255, 230, 150, 255});
+            }
+        }
+
+        // 营地设施：工作台 / 告示板
+        for (const char* campId : {"starting_area", "survivor_camp"}) {
+            if (!game.world.locations.count(campId)) continue;
+            auto wb = game.stationPos(campId, "workbench");
+            float wx = static_cast<float>(wb.first);
+            float wy = static_cast<float>(wb.second);
+            if (std::fabs(wx - camX) < r.width / 2 + 80 && std::fabs(wy - camY) < r.height / 2 + 80) {
+                DrawRectangleRounded({wx - 26, wy - 10, 52, 20}, 0.15f, 5, Color{104, 74, 44, 255});
+                DrawRectangleRoundedLinesEx({wx - 26, wy - 10, 52, 20}, 0.15f, 5, 1.5f, Color{60, 42, 26, 255});
+                DrawLineEx({wx - 14, wy - 10}, {wx - 8, wy - 26}, 3.0f, Color{180, 180, 190, 255});
+                DrawLineEx({wx + 8, wy - 10}, {wx + 14, wy - 24}, 3.0f, Color{200, 160, 90, 255});
+                r.textCentered("工作台", wx, wy + 14.0f, 11.0f, Color{255, 220, 160, 220});
+            }
+            auto qb = game.stationPos(campId, "questboard");
+            float qx = static_cast<float>(qb.first);
+            float qy = static_cast<float>(qb.second);
+            if (std::fabs(qx - camX) < r.width / 2 + 80 && std::fabs(qy - camY) < r.height / 2 + 80) {
+                DrawRectangle(static_cast<int>(qx - 4), static_cast<int>(qy - 4), 8, 26, Color{80, 58, 36, 255});
+                DrawRectangleRounded({qx - 22, qy - 28, 44, 26}, 0.1f, 5, Color{122, 90, 52, 255});
+                DrawRectangle(static_cast<int>(qx - 16), static_cast<int>(qy - 23), 14, 16, Color{235, 225, 200, 255});
+                DrawRectangle(static_cast<int>(qx + 2), static_cast<int>(qy - 23), 14, 16, Color{235, 225, 200, 255});
+                r.textCentered("告示板", qx, qy + 24.0f, 11.0f, Color{255, 220, 160, 220});
+            }
+        }
+
+        // 任务指引信标
+        auto compass = game.questCompass();
+        if (compass.valid) {
+            float tx = static_cast<float>(compass.x);
+            float ty = static_cast<float>(compass.y);
+            if (std::fabs(tx - camX) < r.width / 2 + 60 && std::fabs(ty - camY) < r.height / 2 + 60) {
+                float pulse = 0.5f + std::sin(static_cast<float>(time_) * 4.0f) * 0.3f;
+                DrawCircle(static_cast<int>(tx), static_cast<int>(ty), 28.0f + pulse * 10.0f, Color{255, 210, 94, static_cast<unsigned char>(35 + pulse * 35)});
+                DrawCircleLines(static_cast<int>(tx), static_cast<int>(ty), 24.0f, Color{255, 210, 94, 190});
+                DrawLineEx({tx, ty - 30}, {tx, ty - 96}, 3.0f, Color{255, 210, 94, 150});
+            }
+            double ang = std::atan2(compass.y - game.player.y, compass.x - game.player.x);
+            float ax = static_cast<float>(game.player.x + std::cos(ang) * 46.0);
+            float ay = static_cast<float>(game.player.y + std::sin(ang) * 46.0);
+            Vector2 tip{ax + std::cos(ang) * 12.0f, ay + std::sin(ang) * 12.0f};
+            Vector2 left{ax + std::cos(ang + 2.4) * 8.0f, ay + std::sin(ang + 2.4) * 8.0f};
+            Vector2 right{ax + std::cos(ang - 2.4) * 8.0f, ay + std::sin(ang - 2.4) * 8.0f};
+            DrawTriangle(tip, left, right, Color{255, 210, 94, 220});
+        }
+
         // 资源点
         for (int ty = ty0 - 1; ty <= ty1 + 1; ++ty) {
             for (int tx = tx0 - 1; tx <= tx1 + 1; ++tx) {
@@ -249,6 +314,7 @@ public:
             else if (pt.kind == "death") c = Color{120, 30, 30, 255};
             else if (pt.kind == "blink") c = Color{180, 140, 255, 255};
             else if (pt.kind == "warn") c = Color{255, 210, 94, 255};
+            else if (pt.kind == "dust") c = Color{190, 170, 140, 255};
             c.a = static_cast<unsigned char>(std::clamp(alpha, 0.0f, 1.0f) * 255);
             DrawCircle(static_cast<int>(pt.x), static_cast<int>(pt.y), static_cast<float>(pt.size), c);
         }
@@ -392,6 +458,26 @@ private:
         float hy = y + std::sin(static_cast<float>(p.dir)) * 6.0f + bob;
         DrawCircle(static_cast<int>(hx), static_cast<int>(hy), 9.0f, Color{60, 44, 32, 255});
         DrawCircle(static_cast<int>(hx + std::cos(static_cast<float>(p.dir)) * 3.0f), static_cast<int>(hy + std::sin(static_cast<float>(p.dir)) * 3.0f), 4.5f, Color{216, 176, 140, 255});
+        // 手持武器
+        auto wit = p.equipment.find("weapon");
+        if (wit != p.equipment.end() && !wit->second.empty()) {
+            const ItemDef* w = game.data.items.count(wit->second) ? &game.data.items.at(wit->second) : nullptr;
+            if (w) {
+                bool ranged = w->id == "bow" || !w->ammo_type.empty();
+                float swing = static_cast<float>(p.dir);
+                if (!ranged && p.attackTimer > 0.0) {
+                    swing += static_cast<float>(0.9 - (p.attackTimer / 0.22) * 1.8);
+                }
+                float hx = x + std::cos(swing) * 14.0f;
+                float hy = y + std::sin(swing) * 14.0f;
+                if (ranged) {
+                    DrawLineEx({hx, hy}, {hx + std::cos(swing) * 24.0f, hy + std::sin(swing) * 24.0f}, 4.0f, Color{60, 55, 50, 255});
+                    DrawCircle(static_cast<int>(hx), static_cast<int>(hy), 4.0f, Color{160, 140, 110, 255});
+                } else {
+                    DrawLineEx({hx, hy}, {hx + std::cos(swing) * 28.0f, hy + std::sin(swing) * 28.0f}, 3.5f, Color{210, 210, 220, 255});
+                }
+            }
+        }
         DrawLineEx({x + std::cos(static_cast<float>(p.dir)) * 17.0f, y + std::sin(static_cast<float>(p.dir)) * 17.0f},
                    {x + std::cos(static_cast<float>(p.dir)) * 24.0f, y + std::sin(static_cast<float>(p.dir)) * 24.0f}, 2.0f, Color{255, 230, 170, 160});
         r.textCentered(p.name, x, y - 34.0f, 12, Color{232, 223, 208, 220});

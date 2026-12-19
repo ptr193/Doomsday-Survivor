@@ -52,6 +52,14 @@ struct Tracer {
     std::string kind;
 };
 
+struct Pickup {
+    int id = 0;
+    std::string kind;       // "item" / "story"
+    std::string targetId;
+    int count = 1;
+    double x = 0, y = 0;
+};
+
 struct DialogueState {
     bool active = false;
     std::string npcId;
@@ -60,7 +68,7 @@ struct DialogueState {
 };
 
 struct Interactable {
-    enum Type { None, Npc, Node, Location, Rest, Farm };
+    enum Type { None, Npc, Node, Location, Rest, Farm, Station };
     Type type = None;
     std::string id;
     std::string label;
@@ -104,6 +112,9 @@ public:
     std::vector<Tracer> tracers;
     double screenShake = 0.0;
     std::string selectedCrop = "rice";
+    std::vector<Pickup> pickups;
+    int nextPickupId = 1;
+    double stepTimer = 0.0;
     std::map<std::string, bool> settings{{"audio", true}, {"haptics", true}};
     uint32_t rng = 1234567;
     std::string assetRoot = "assets";
@@ -255,6 +266,9 @@ public:
         wildlife.reset();
         particles.clear();
         tracers.clear();
+        pickups.clear();
+        nextPickupId = 1;
+        stepTimer = 0.0;
         screenShake = 0.0;
         selectedCrop = "rice";
         metNpcs.clear();
@@ -343,6 +357,11 @@ public:
             player.moving = true;
             player.walkPhase += dt * 12.0;
             player.stats["distance"] = player.stats["distance"] + static_cast<int>(speed * dt);
+            stepTimer -= dt;
+            if (stepTimer <= 0.0) {
+                stepTimer = 0.22;
+                addParticle(player.x, player.y + 10.0, "dust");
+            }
         } else {
             player.moving = false;
         }
@@ -371,6 +390,7 @@ public:
         // 敌人 / 野生动物 / 农田
         enemies.update(dt, player, world, data, hooks());
         wildlife.update(dt, player, world, data);
+        updatePickups(dt);
         if (clock.day() != day) onNewDay();
 
         autosaveTimer -= dt;
@@ -523,6 +543,139 @@ public:
         tracers.push_back(t);
     }
 
+    // ===== 世界拾取物 / 营地设施 / 任务指引 / 快捷物品栏 =====
+    void spawnPickup(const std::string& kind, const std::string& targetId, int count, double x, double y) {
+        Pickup pk;
+        pk.id = nextPickupId++;
+        pk.kind = kind;
+        pk.targetId = targetId;
+        pk.count = count;
+        pk.x = std::clamp(x, 20.0, World::WORLD_W - 20.0);
+        pk.y = std::clamp(y, 20.0, World::WORLD_H - 20.0);
+        pickups.push_back(pk);
+    }
+
+    void updatePickups(double) {
+        for (auto it = pickups.begin(); it != pickups.end();) {
+            if (std::hypot(it->x - player.x, it->y - player.y) > 46.0) {
+                ++it;
+                continue;
+            }
+            if (it->kind == "story") {
+                const StoryDef* s = story.find(it->targetId);
+                bool first = !story.read.count(it->targetId);
+                story.markRead(it->targetId);
+                if (first) {
+                    player.stats["storiesRead"]++;
+                    notifyReady(quests.handleEvent("read_document", it->targetId));
+                }
+                toast("发现故事残页：《" + (s ? s->title : it->targetId) + "》", "story");
+                addParticleBurst(it->x, it->y, 8, "blink");
+                it = pickups.erase(it);
+            } else {
+                if (!player.addItem(it->targetId, it->count, data)) {
+                    ++it;
+                    continue;
+                }
+                std::string name = data.items.count(it->targetId) ? data.items.at(it->targetId).name : it->targetId;
+                toast("拾取 " + name + " ×" + std::to_string(it->count));
+                notifyReady(quests.handleEvent("collect_items", it->targetId, it->count));
+                addParticleBurst(it->x, it->y, 5, "warn");
+                it = pickups.erase(it);
+            }
+        }
+    }
+
+    std::pair<double, double> stationPos(const std::string& locId, const std::string& station) const {
+        auto lit = world.locations.find(locId);
+        if (lit == world.locations.end()) return {player.x, player.y};
+        double bx = lit->second.x * World::LOC_SCALE;
+        double by = lit->second.y * World::LOC_SCALE;
+        if (station == "workbench") return {bx - 74.0, by - 46.0};
+        if (station == "questboard") return {bx, by - 86.0};
+        return {bx, by};
+    }
+
+    struct CompassTarget {
+        bool valid = false;
+        double x = 0, y = 0;
+        std::string label;
+    };
+
+    CompassTarget questCompass() const {
+        CompassTarget best;
+        double bestD = 1e18;
+        auto consider = [&](double x, double y, const std::string& label) {
+            double d = std::hypot(x - player.x, y - player.y);
+            if (d < bestD) { bestD = d; best.valid = true; best.x = x; best.y = y; best.label = label; }
+        };
+        for (const auto& [qid, q] : data.quests) {
+            auto sit = quests.states.find(qid);
+            if (sit == quests.states.end()) continue;
+            const QuestState& st = sit->second;
+            if (st.status != "active" && st.status != "ready") continue;
+            if (st.status == "ready") {
+                if (!q.giver_npc.empty() && data.npcs.count(q.giver_npc)) {
+                    auto p = npcWorldPos(q.giver_npc);
+                    consider(p.first, p.second, "交付：" + q.name);
+                } else if (world.locations.count("starting_area")) {
+                    auto lit = world.locations.find("starting_area");
+                    consider(lit->second.x * World::LOC_SCALE, lit->second.y * World::LOC_SCALE, "领取：" + q.name);
+                }
+                continue;
+            }
+            for (const auto& o : q.objectives) {
+                if (quests.progress(qid, o.id) >= o.required) continue;
+                if ((o.type == "explore_location" || o.type == "discover_locations") && o.target != "any" && o.target != "safe" && world.locations.count(o.target)) {
+                    auto lit = world.locations.find(o.target);
+                    consider(lit->second.x * World::LOC_SCALE, lit->second.y * World::LOC_SCALE, q.name + " · " + lit->second.name);
+                } else if (o.type == "talk_npc" || o.type == "meet_npcs" || o.type == "deliver_items") {
+                    std::string nid = o.type == "deliver_items" ? "doctor_li" : (o.target != "any" ? o.target : q.giver_npc);
+                    if (!nid.empty() && data.npcs.count(nid)) {
+                        auto p = npcWorldPos(nid);
+                        consider(p.first, p.second, q.name + " · " + data.npcs.at(nid).name);
+                    }
+                } else if (o.type == "read_document" && world.locations.count("research_lab")) {
+                    auto lit = world.locations.find("research_lab");
+                    consider(lit->second.x * World::LOC_SCALE, lit->second.y * World::LOC_SCALE, q.name + " · 研究所");
+                } else if ((o.type == "craft_item" || o.type == "plant_crops" || o.type == "farm_action" || o.type == "harvest_crops" || o.type == "collect_items") && world.locations.count("starting_area")) {
+                    auto lit = world.locations.find("starting_area");
+                    consider(lit->second.x * World::LOC_SCALE, lit->second.y * World::LOC_SCALE, q.name + " · 营地");
+                }
+            }
+        }
+        return best;
+    }
+
+    std::string quickSlotItem(int slot) const {
+        static const std::vector<std::string> groups[4] = {
+            {"first_aid_kit", "medkit", "medicine", "bandage", "rare_herbs"},
+            {"cooked_food", "canned_food", "food", "energy_bar", "jerky", "berry"},
+            {"clean_water", "water"},
+            {"radiation_pills", "antirad", "medicine"},
+        };
+        if (slot < 0 || slot >= 4) return "";
+        for (const auto& id : groups[slot]) if (player.countItem(id) > 0) return id;
+        return "";
+    }
+
+    std::string quickSlotLabel(int slot) const {
+        static const char* names[4] = {"药", "食", "水", "抗"};
+        std::string id = quickSlotItem(slot);
+        int cnt = id.empty() ? 0 : player.countItem(id);
+        return std::string(names[slot]) + " " + std::to_string(cnt);
+    }
+
+    bool quickUse(int slot) {
+        std::string id = quickSlotItem(slot);
+        if (id.empty()) {
+            toast("快捷栏没有可用物品", "info");
+            return false;
+        }
+        useItem(id);
+        return true;
+    }
+
     Interactable nearestInteractable() const {
         Interactable best;
         best.dist = 1e9;
@@ -557,6 +710,14 @@ public:
             else if (!plot.watered) label = "浇水：" + cname;
             else label = "查看农田：" + cname;
             consider(Interactable::Farm, std::to_string(plot.id), label, pos.first, pos.second, 76.0);
+        }
+        // 营地设施：工作台 / 告示板
+        for (const char* campId : {"starting_area", "survivor_camp"}) {
+            if (!world.locations.count(campId)) continue;
+            auto wb = stationPos(campId, "workbench");
+            consider(Interactable::Station, "workbench", "工作台：制作", wb.first, wb.second, 66.0);
+            auto qb = stationPos(campId, "questboard");
+            consider(Interactable::Station, "questboard", "告示板：任务", qb.first, qb.second, 66.0);
         }
         // 地点
         for (const auto& [id, loc] : world.locations) {
@@ -610,6 +771,9 @@ public:
             restAt(target.id);
         } else if (target.type == Interactable::Location) {
             exploreLocation(target.id);
+        } else if (target.type == Interactable::Station) {
+            if (target.id == "workbench") panel = "crafting";
+            else if (target.id == "questboard") panel = "quests";
         } else if (target.type == Interactable::Farm) {
             int plotId = std::atoi(target.id.c_str());
             FarmPlot* plot = nullptr;
@@ -650,16 +814,47 @@ public:
         }
         world.explored.insert(id);
         notifyReady(quests.handleEvent("explore_location", id));
-        int count = 0;
+        double lx = loc.x * World::LOC_SCALE;
+        double ly = loc.y * World::LOC_SCALE;
+        // 探索事件：故事残页与补给以世界拾取物形式出现
+        std::string storyId;
+        for (const auto& st : story.official) {
+            if (!story.read.count(st.id)) { storyId = st.id; break; }
+        }
+        if (!storyId.empty()) spawnPickup("story", storyId, 1, lx + 46.0, ly - 24.0);
+        int spawned = 0;
         for (const auto& [res, n] : loc.resources) {
+            if (spawned >= 2) break;
             if (n > 0 && data.items.count(res)) {
-                int amt = std::min(n, 3);
-                if (giveItem(res, amt)) count += amt;
+                double ox = spawned == 0 ? -50.0 : 32.0;
+                double oy = spawned == 0 ? -28.0 : 48.0;
+                spawnPickup("item", res, std::min(n, 3), lx + ox, ly + oy);
+                spawned++;
+            }
+        }
+        // 危险地点可能触发敌人伏击
+        if (loc.safety_level <= 6) {
+            std::string terrain = world.terrainAt(lx, ly, data);
+            auto tit = data.terrains.find(terrain);
+            if (tit != data.terrains.end() && !tit->second.enemies.empty()) {
+                int ambush = 2 + (noise::rand01(rng) < 0.4 ? 1 : 0);
+                int spawnedEnemies = 0;
+                for (int k = 0; k < ambush; ++k) {
+                    const std::string& et = tit->second.enemies[static_cast<size_t>(noise::rand01(rng) * tit->second.enemies.size()) % tit->second.enemies.size()];
+                    if (!data.enemies.count(et) || data.enemies.at(et).boss) continue;
+                    double a = noise::rand01(rng) * 6.2831853;
+                    enemies.enemies.push_back(enemies.spawn(et, lx + std::cos(a) * 130.0, ly + std::sin(a) * 130.0, data));
+                    spawnedEnemies++;
+                }
+                if (spawnedEnemies > 0) {
+                    toast("探索时惊动了附近的敌人！", "danger");
+                    screenShake = std::max(screenShake, 0.15);
+                }
             }
         }
         clock.totalSeconds += 1.0 * 3600.0;
         player.gainXp(8);
-        toast("探索了 " + loc.name + "，获得 " + std::to_string(count) + " 份物资。", "good");
+        toast("探索了 " + loc.name + "，发现补给与故事残页（靠近拾取）。", "good");
         save("auto");
     }
 
@@ -780,7 +975,8 @@ public:
         wildlife.playerAttack(player, data,
                               [this](const std::string& id, int cnt) { return giveItem(id, cnt); },
                               [this](double x, double y, const std::string& t, const std::string& k) { addFloater(x, y, t, k); },
-                              spec.arc, spec.range);
+                              spec.arc, spec.range,
+                              [this](double x, double y, const std::string& id, int cnt) { spawnPickup("item", id, cnt, x, y); });
         if (spec.ranged) {
             double mx = player.x + std::cos(player.dir) * 20.0;
             double my = player.y + std::sin(player.dir) * 20.0;
@@ -834,6 +1030,7 @@ public:
         h.addParticleBurst = [this](double x, double y, int n, const std::string& k) { addParticleBurst(x, y, n, k); };
         h.addTracer = [this](double x1, double y1, double x2, double y2, const std::string& k) { addTracer(x1, y1, x2, y2, k); };
         h.shake = [this](double amount) { screenShake = std::max(screenShake, amount); };
+        h.dropLoot = [this](double x, double y, const std::string& id, int cnt) { spawnPickup("item", id, cnt, x, y); };
         return h;
     }
 
@@ -1186,6 +1383,9 @@ public:
         if (!data.crops.count(selectedCrop)) selectedCrop = "rice";
         enemies.reset();
         wildlife.reset();
+        pickups.clear();
+        nextPickupId = 1;
+        stepTimer = 0.0;
         metNpcs.clear();
         if (j.contains("flags")) {
             labLooted = j["flags"].value("labLooted", false);
