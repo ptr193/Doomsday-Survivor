@@ -102,13 +102,15 @@ class Game {
     var nextContainerId: Int = 1
     var lastMoveX: Double = 1.0
     var lastMoveY: Double = 0.0
-    val settings = linkedMapOf("audio" to true, "haptics" to true)
+    var config = GameSettings()
+    var soundHook: ((String) -> Unit)? = null
     val rng = uintArrayOf(1234567u)
     var assetRoot: String = "assets"
     var libraryDirty: Boolean = false
 
     fun init(files: Map<String, String>, saveDir: String, storage: SaveStorage) {
         saves = SaveManager(storage, saveDir)
+        loadSettings()
         baseData = GameData.load(files)
         mods.loadFrom(files)
         reloadDataWithMods()
@@ -119,6 +121,17 @@ class Game {
         player = Player()
         state = GameState.TITLE
         initialized = true
+    }
+
+    fun playSound(name: String) { soundHook?.invoke(name) }
+
+    fun loadSettings() {
+        val raw = saves.loadSettings() ?: return
+        try { config.load(Json.asMap(Json.parse(raw))) } catch (e: Exception) {}
+    }
+
+    fun saveSettings() {
+        saves.saveSettings(Json.stringify(config.toJson(), true))
     }
 
     fun reloadDataWithMods() {
@@ -153,6 +166,7 @@ class Game {
     }
 
     fun addFloater(x: Double, y: Double, text: String, kind: String) {
+        if (!config.damageNumbers && kind in setOf("dmg", "crit", "hurt")) return
         floaters.add(FloaterMsg(x, y, text, kind))
     }
 
@@ -193,7 +207,7 @@ class Game {
         weather = world.weatherAt(1, 8)
         temperature = world.temperatureAt(1, 8, weather)
         lastWeatherHour = 8
-        autosaveTimer = 25.0
+        autosaveTimer = config.autosaveInterval.toDouble()
         playTime = 0.0
         lastStoryToast = ""
 
@@ -301,14 +315,14 @@ class Game {
             if (!world.discovered.contains(nearLoc.id)) discoverLocation(nearLoc.id)
         }
 
-        enemies.update(dt, player, world, data, hooks())
+        enemies.update(dt, player, world, data, hooks(), config.damageMul())
         wildlife.update(dt, player, world, data)
         updatePickups()
         if (clock.day != day) onNewDay()
 
         autosaveTimer -= dt
         if (autosaveTimer <= 0.0) {
-            autosaveTimer = 25.0
+            autosaveTimer = config.autosaveInterval.toDouble()
             save("auto")
             saveGlobalLibrary()
         }
@@ -427,6 +441,8 @@ class Game {
     }
 
     fun addParticle(x: Double, y: Double, kind: String) {
+        val f = config.particleFactor()
+        if (f < 0.99 && NoiseUtil.rand01(rng) > f) return
         val a = NoiseUtil.rand01(rng) * 6.2831853
         val sp = 30.0 + NoiseUtil.rand01(rng) * 90.0
         particles.add(ParticleMsg(x, y, cos(a) * sp, sin(a) * sp, 0.35 + NoiseUtil.rand01(rng) * 0.3, 0.0, 2.0 + NoiseUtil.rand01(rng) * 3.0, kind))
@@ -434,6 +450,7 @@ class Game {
     }
 
     fun addParticleBurst(x: Double, y: Double, count: Int, kind: String) {
+        val n = max(1, (count * config.particleFactor()).toInt())
         repeat(count) { addParticle(x, y, kind) }
     }
 
@@ -492,6 +509,7 @@ class Game {
         player.hasTarget = false
         addParticleBurst(player.x, player.y + 6.0, 6, "dust")
         screenShake = max(screenShake, 0.06)
+        playSound("dodge")
     }
 
     fun interactShortLabel(): String = when (nearestInteractable().type) {
@@ -813,6 +831,7 @@ class Game {
             return false
         }
         val name = data.items[id]?.name ?: id
+        playSound("pickup")
         toast("获得 $name ×$count")
         notifyReady(quests.handleEvent("collect_items", id, count))
         return true
@@ -872,6 +891,7 @@ class Game {
             notifyReady(quests.handleEvent("craft_item", prod, cnt))
             notifyReady(quests.handleEvent("collect_items", prod, cnt))
         }
+        playSound("craft")
         toast("制作了 ${r.name}", "good")
         return true
     }
@@ -942,6 +962,7 @@ class Game {
 
     fun hooks(): CombatHooks = object : CombatHooks {
         override fun onPlayerHurt(dmg: Int) {
+            playSound("hurt")
             addFloater(player.x, player.y - 30, "-$dmg", "hurt")
             addParticleBurst(player.x, player.y, 5, "blood")
             screenShake = max(screenShake, 0.18)
@@ -1210,7 +1231,7 @@ class Game {
             "quests" to quests.serialize(),
             "farm" to farm.serialize(),
             "story" to sj,
-            "settings" to LinkedHashMap(settings),
+            "settings" to config.toJson(),
             "selectedCrop" to selectedCrop,
             "searchedContainers" to containers.filter { it.searched }.map { it.id },
             "flags" to Json.obj(
@@ -1281,7 +1302,8 @@ class Game {
             for (item in Json.asList(v)) if (item is String) list.add(item)
             npcMemory[k] = list
         }
-        for ((k, v) in Json.asMap(j["settings"])) if (v is Boolean) settings[k] = v
+        if (j.containsKey("settings")) config.load(Json.asMap(j["settings"]))
+        saveSettings()
         saveName = Json.str(Json.asMap(j["meta"]), "name", player.name)
         if (story.activeStoryId.isEmpty() || story.find(story.activeStoryId) == null) {
             if (story.official.isNotEmpty()) story.activeStoryId = story.official.first().id
@@ -1289,7 +1311,7 @@ class Game {
         state = GameState.PLAYING
         panel = ""
         dialogue = DialogueState()
-        autosaveTimer = 25.0
+        autosaveTimer = config.autosaveInterval.toDouble()
         discoverLocation(if (player.currentLocation.isEmpty()) "starting_area" else player.currentLocation)
         toast("读取存档：$saveName", "good")
         return true
@@ -1298,6 +1320,7 @@ class Game {
     fun returnToTitle() {
         if (state == GameState.PLAYING && player.alive) save("auto")
         saveGlobalLibrary()
+        saveSettings()
         state = GameState.TITLE
         panel = ""
         dialogue = DialogueState()

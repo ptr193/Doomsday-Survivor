@@ -156,7 +156,7 @@ class EnemySystem {
         }
     }
 
-    fun update(dt: Double, player: Player, world: World, data: GameData, hooks: CombatHooks) {
+    fun update(dt: Double, player: Player, world: World, data: GameData, hooks: CombatHooks, damageMul: Double = 1.0) {
         spawnTimer -= dt
         if (spawnTimer <= 0.0) {
             spawnTimer = 3.8

@@ -33,6 +33,7 @@ class GameView(
     private var camY = 1200.0
     private var timeSec = 0.0
     private var lastNs = 0L
+    private var lastDt = 0.016
     private var running = false
 
     // 触控
@@ -65,21 +66,22 @@ class GameView(
     private val tileCache = HashMap<String, Bitmap>()
 
     companion object {
-        val COL_TEXT = 0xFFE8DFD0.toInt()
-        val COL_MUTED = 0xFFA89A86.toInt()
-        val COL_ACCENT = 0xFFE08A3C.toInt()
-        val COL_ACCENT2 = 0xFFFFB45E.toInt()
-        val COL_GOOD = 0xFF7DFFB0.toInt()
-        val COL_DANGER = 0xFFFF6B5C.toInt()
-        val COL_INFO = 0xFF7CC7E8.toInt()
-        val COL_STORY = 0xFFD9B3FF.toInt()
-        val COL_BG = 0xFF120F0C.toInt()
+        val COL_TEXT = 0xFFDED6C6.toInt()
+        val COL_MUTED = 0xFF968D7C.toInt()
+        val COL_ACCENT = 0xFF9C5A32.toInt()
+        val COL_ACCENT2 = 0xFFC99A4A.toInt()
+        val COL_GOOD = 0xFF869E64.toInt()
+        val COL_DANGER = 0xFFB04636.toInt()
+        val COL_INFO = 0xFF74929C.toInt()
+        val COL_STORY = 0xFF9886AA.toInt()
+        val COL_BG = 0xFF11100E.toInt()
     }
 
     private val frameCallback: Choreographer.FrameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
             if (!running) return
             val dt = if (lastNs == 0L) 0.016 else ((frameTimeNanos - lastNs) / 1e9).coerceIn(0.0, 0.05)
+            lastDt = dt
             lastNs = frameTimeNanos
             tick(dt)
             invalidate()
@@ -87,8 +89,17 @@ class GameView(
         }
     }
 
+    private val soundFx = SoundFx()
+
     init {
         game.init(files, "saves", storage)
+        game.soundHook = { name ->
+            val vol = (game.config.masterVolume / 100f) * (game.config.sfxVolume / 100f)
+            soundFx.play(name, vol)
+            if (game.config.vibration && name == "hurt") {
+                performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            }
+        }
         camX = game.player.x
         camY = game.player.y
         isFocusable = true
@@ -239,6 +250,16 @@ class GameView(
             drawTitle(canvas)
         } else {
             drawWorld(canvas)
+            val b = game.config.brightness
+            if (b < 100) {
+                paint.style = Paint.Style.FILL
+                paint.color = Color.argb(min(180, ((100 - b) * 2.2f).toInt()), 0, 0, 0)
+                canvas.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), paint)
+            } else if (b > 100) {
+                paint.style = Paint.Style.FILL
+                paint.color = Color.argb(min(60, ((b - 100) * 1.2f).toInt()), 255, 248, 235)
+                canvas.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), paint)
+            }
             drawHud(canvas)
         }
         if (game.dialogue.active) drawDialogue(canvas)
@@ -316,9 +337,16 @@ class GameView(
         c.drawRoundRect(r, radius, radius, stroke)
     }
 
-    private fun panelBox(c: Canvas, r: RectF, fill: Int = 0xEE18130E.toInt(), border: Int = 0x60C49A62.toInt(), radius: Float = 12f * s) {
+    private fun panelBox(c: Canvas, r: RectF, fill: Int = 0xEE18130E.toInt(), border: Int = 0x60968D7C.toInt(), radius: Float = 10f * s) {
         fillRound(c, r, radius, fill)
-        strokeRound(c, r, radius, border, 1.2f * s)
+        val tex = bitmaps.get("ui_panel_tex")
+        if (tex != null && r.width() > 12f * s && r.height() > 12f * s) {
+            paint.style = Paint.Style.FILL
+            paint.alpha = 42
+            c.drawBitmap(tex, null, RectF(r.left + 2f * s, r.top + 2f * s, r.right - 2f * s, r.bottom - 2f * s), paint)
+            paint.alpha = 255
+        }
+        strokeRound(c, r, radius, border, 1.1f * s)
     }
 
     private fun hit(r: RectF, action: () -> Unit) {
@@ -326,9 +354,9 @@ class GameView(
     }
 
     private fun button(c: Canvas, r: RectF, label: String, enabled: Boolean = true, primary: Boolean = false, fontSize: Float = 16f * s, onClick: (() -> Unit)? = null) {
-        fillRound(c, r, 9f * s, if (primary) 0xFFE79A45.toInt() else 0xEE1C1610.toInt())
-        strokeRound(c, r, 9f * s, if (primary) 0xFFFFC882.toInt() else 0x60C49A62.toInt(), 1.2f * s)
-        drawTextCenter(c, label, r.centerX(), r.top + (r.height() - fontSize) / 2f - 1f * s, fontSize, if (primary) 0xFF1A1109.toInt() else if (enabled) COL_TEXT else COL_MUTED, primary)
+        fillRound(c, r, 7f * s, if (primary) 0xFF94562F.toInt() else 0xE8181613.toInt())
+        strokeRound(c, r, 7f * s, if (primary) 0xC8D2A65C.toInt() else 0x70968D7C.toInt(), 1.1f * s)
+        drawTextCenter(c, label, r.centerX(), r.top + (r.height() - fontSize) / 2f - 1f * s, fontSize, if (primary) 0xFFECE2D0.toInt() else if (enabled) COL_TEXT else COL_MUTED, primary)
         if (enabled && onClick != null) hit(r, onClick)
     }
 
@@ -400,7 +428,7 @@ class GameView(
     private fun drawWorld(c: Canvas) {
         c.drawColor(COL_BG)
         c.save()
-        val shake = game.screenShake.toFloat()
+        val shake = if (game.config.screenShake) game.screenShake.toFloat() else 0f
         val shx = if (shake > 0.001f) sin(timeSec * 97.0).toFloat() * shake * 16f * s else 0f
         val shy = if (shake > 0.001f) cos(timeSec * 83.0).toFloat() * shake * 16f * s else 0f
         c.translate(vw / 2f - camX.toFloat() + shx, vh / 2f - camY.toFloat() + shy)
@@ -649,7 +677,7 @@ class GameView(
         }
 
         // 自动瞄准目标标记
-        val target = game.nearestEnemyInRange(24.0)
+        val target = if (game.config.targetLock) game.nearestEnemyInRange(24.0) else null
         if (target != null) {
             val tx = target.x.toFloat(); val ty = target.y.toFloat()
             val rr = (target.radius + 12.0).toFloat() * s
@@ -1015,56 +1043,175 @@ class GameView(
     }
 
     // ===== HUD =====
+    private fun drawItemIcon(c: Canvas, id: String, q: RectF) {
+        val def = game.data.items[id] ?: return
+        val cx = q.centerX(); val cy = q.centerY()
+        val sz = min(q.width(), q.height()) * 0.30f
+        paint.style = Paint.Style.FILL
+        val gun = id.contains("gun") || id.contains("pistol") || id.contains("rifle") || id.contains("shotgun") || id.contains("bow")
+        when {
+            def.type == "weapon" || def.equipSlot == "weapon" -> {
+                if (gun) {
+                    fillRound(c, RectF(cx - sz * 1.3f, cy - sz * 0.35f, cx + sz * 0.7f, cy + sz * 0.2f), sz * 0.2f, 0xFFC4BEB0.toInt())
+                    fillRound(c, RectF(cx - sz * 0.45f, cy + sz * 0.1f, cx, cy + sz), sz * 0.2f, 0xFF745E42.toInt())
+                    stroke.color = 0xFFC4BEB0.toInt(); stroke.strokeWidth = 2.2f * s
+                    c.drawLine(cx + sz * 0.5f, cy - sz * 0.35f, cx + sz * 1.35f, cy - sz * 0.35f, stroke)
+                } else {
+                    stroke.color = 0xFFCEC8BA.toInt(); stroke.strokeWidth = 3f * s
+                    c.drawLine(cx - sz, cy + sz, cx + sz, cy - sz, stroke)
+                    stroke.color = 0xFF805C36.toInt(); stroke.strokeWidth = 4f * s
+                    c.drawLine(cx - sz * 1.1f, cy + sz * 0.55f, cx - sz * 0.55f, cy + sz * 1.1f, stroke)
+                }
+            }
+            def.type == "armor" || def.type == "helmet" || def.equipSlot == "head" || def.equipSlot == "chest" -> {
+                fillRound(c, RectF(cx - sz * 0.9f, cy - sz, cx + sz * 0.9f, cy + sz), sz * 0.25f, 0xFF707664.toInt())
+                stroke.color = 0xB4C4BEAA.toInt(); stroke.strokeWidth = 1.5f * s
+                c.drawLine(cx, cy - sz * 0.7f, cx, cy + sz * 0.7f, stroke)
+            }
+            def.type == "food" -> {
+                paint.color = 0xFF9E5834.toInt(); c.drawCircle(cx, cy, sz * 0.85f, paint)
+                stroke.color = 0xFF708C50.toInt(); stroke.strokeWidth = 2f * s
+                c.drawLine(cx, cy - sz * 0.8f, cx + sz * 0.25f, cy - sz * 1.25f, stroke)
+            }
+            def.type == "medicine" -> {
+                fillRound(c, RectF(cx - sz * 0.65f, cy - sz * 0.8f, cx + sz * 0.65f, cy + sz), sz * 0.2f, 0xFFC4BEAE.toInt())
+                paint.color = 0xFFA44032.toInt()
+                c.drawRect(cx - sz * 0.15f, cy - sz * 0.2f, cx + sz * 0.15f, cy + sz * 0.6f, paint)
+                c.drawRect(cx - sz * 0.45f, cy + sz * 0.05f, cx + sz * 0.45f, cy + sz * 0.35f, paint)
+            }
+            def.type == "drink" || id.contains("water") -> {
+                fillRound(c, RectF(cx - sz * 0.55f, cy - sz * 0.85f, cx + sz * 0.55f, cy + sz * 0.95f), sz * 0.25f, 0xFF608894.toInt())
+                paint.color = 0xFFB0AA96.toInt()
+                c.drawRect(cx - sz * 0.3f, cy - sz * 1.1f, cx + sz * 0.3f, cy - sz * 0.8f, paint)
+            }
+            def.type == "seed" -> {
+                stroke.color = 0xFF708C50.toInt(); stroke.strokeWidth = 2.2f * s
+                c.drawLine(cx, cy + sz * 0.8f, cx, cy - sz * 0.3f, stroke)
+                paint.color = 0xFF809C5A.toInt()
+                c.drawCircle(cx - sz * 0.5f, cy - sz * 0.4f, sz * 0.45f, paint)
+                c.drawCircle(cx + sz * 0.5f, cy - sz * 0.4f, sz * 0.45f, paint)
+            }
+            def.type == "ammo" -> {
+                paint.color = 0xFFC49A4A.toInt()
+                for (i in -1..1) fillRound(c, RectF(cx + i * sz * 0.55f - sz * 0.2f, cy - sz * 0.8f, cx + i * sz * 0.55f + sz * 0.2f, cy + sz * 0.7f), sz * 0.2f, paint.color)
+            }
+            else -> {
+                fillRound(c, RectF(cx - sz * 0.85f, cy - sz * 0.75f, cx + sz * 0.85f, cy + sz * 0.75f), sz * 0.15f, 0xFF846844.toInt())
+                stroke.color = 0xC83C2E1E.toInt(); stroke.strokeWidth = 1.5f * s
+                c.drawRect(cx - sz * 0.85f, cy - sz * 0.75f, cx + sz * 0.85f, cy + sz * 0.75f, stroke)
+            }
+        }
+    }
+
+    private fun drawMinimap(c: Canvas, x: Float, y: Float, size: Float) {
+        panelBox(c, RectF(x, y, x + size, y + size), 0xE112110E.toInt(), 0x70968D7C.toInt(), 8f * s)
+        val tiles = (World.WORLD_W / World.TILE).toInt()
+        val step = 4
+        val cols = (tiles + step - 1) / step
+        val inner = size - 8f * s
+        val cell = inner / cols
+        var row = 0
+        var ty = 0
+        while (ty < tiles) {
+            var col = 0
+            var tx = 0
+            while (tx < tiles) {
+                val cx = tx * World.TILE + World.TILE * step / 2.0
+                val cy = ty * World.TILE + World.TILE * step / 2.0
+                val tid = game.world.terrainAt(cx, cy, game.data)
+                val colr = parseColor(game.data.terrains[tid]?.color ?: "#555555")
+                paint.style = Paint.Style.FILL
+                paint.color = Color.argb(175, Color.red(colr), Color.green(colr), Color.blue(colr))
+                c.drawRect(x + 4f * s + col * cell, y + 4f * s + row * cell, x + 4f * s + (col + 1) * cell + 1, y + 4f * s + (row + 1) * cell + 1, paint)
+                tx += step; col++
+            }
+            ty += step; row++
+        }
+        for ((id, loc) in game.world.locations) {
+            if (!game.world.discovered.contains(id)) continue
+            val lx = x + 4f * s + (loc.x * World.LOC_SCALE / World.WORLD_W * inner).toFloat()
+            val ly = y + 4f * s + (loc.y * World.LOC_SCALE / World.WORLD_H * inner).toFloat()
+            paint.color = if (id == "starting_area") COL_GOOD else if (id == "research_lab") COL_DANGER else COL_ACCENT2
+            c.drawCircle(lx, ly, 2.2f * s, paint)
+        }
+        for (e in game.enemies.enemies) {
+            if (!e.aggro) continue
+            val ex = x + 4f * s + (e.x / World.WORLD_W * inner).toFloat()
+            val ey = y + 4f * s + (e.y / World.WORLD_H * inner).toFloat()
+            paint.color = COL_DANGER
+            c.drawCircle(ex, ey, 1.7f * s, paint)
+        }
+        val px = x + 4f * s + (game.player.x / World.WORLD_W * inner).toFloat()
+        val py = y + 4f * s + (game.player.y / World.WORLD_H * inner).toFloat()
+        paint.color = 0xFFF0E8D6.toInt()
+        c.drawCircle(px, py, 3f * s, paint)
+        stroke.color = COL_ACCENT2; stroke.strokeWidth = 1.5f * s
+        c.drawCircle(px, py, 4.8f * s, stroke)
+        val comp = game.questCompass()
+        if (comp.valid) {
+            val qx = x + 4f * s + (comp.x / World.WORLD_W * inner).toFloat()
+            val qy = y + 4f * s + (comp.y / World.WORLD_H * inner).toFloat()
+            stroke.color = COL_ACCENT2; stroke.strokeWidth = 1.5f * s
+            c.drawCircle(qx, qy, 4f * s, stroke)
+        }
+        drawTextCenter(c, "N", x + size / 2f, y + 5f * s, 9f * s, COL_MUTED)
+    }
+
     private fun drawHud(c: Canvas) {
         val p = game.player
-        // 顶部信息
-        val chip1 = "第 ${game.clock.day} 天 · ${game.clock.season} · ${game.clock.format()} · ${game.clock.phase}"
+        // 顶部信息条
         val terrainId = game.world.terrainAt(p.x, p.y, game.data)
         val terrainName = game.data.terrains[terrainId]?.name ?: terrainId
-        val chip2 = "${World.weatherName(game.weather)} · ${game.temperature}°C"
-        val cx = vw / 2f
-        val cy = 10f * s
-        var chipX = cx - (310f + 160f + 100f) * s / 2f
-        chipX = drawChip(c, chipX, cy, chip1)
-        chipX = drawChip(c, chipX, cy, chip2)
-        drawChip(c, chipX, cy, terrainName)
+        val info = "第 ${game.clock.day} 天 · ${game.clock.season} · ${game.clock.format()} ${game.clock.phase}   |   ${World.weatherName(game.weather)} ${game.temperature}°C   |   $terrainName"
+        val infoW = textWidth(info, 13f * s) + 34f * s
+        fillRound(c, RectF(vw / 2f - infoW / 2f, 8f * s, vw / 2f + infoW / 2f, 36f * s), 6f * s, 0xAF11100E.toInt())
+        drawTextCenter(c, info, vw / 2f, 15f * s, 13f * s, COL_TEXT)
+        if (game.config.showFps) drawText(c, "FPS ${GetFps()}", 14f * s, 14f * s, 10f * s, COL_MUTED)
 
         // 左上状态卡
-        val card = RectF(12f * s, 50f * s, 332f * s, 210f * s)
-        panelBox(c, card)
+        val card = RectF(12f * s, 46f * s, 322f * s, 196f * s)
+        panelBox(c, card, 0xEE14120F.toInt(), 0x50968D7C.toInt(), 8f * s)
         val portrait = bitmaps.get("player_portrait")
-        val pr = RectF(card.left + 10f * s, card.top + 10f * s, card.left + 78f * s, card.top + 78f * s)
+        val pr = RectF(card.left + 10f * s, card.top + 10f * s, card.left + 74f * s, card.top + 74f * s)
         if (portrait != null) drawCover(c, portrait, pr) else { paint.color = 0xFF32281E.toInt(); c.drawRect(pr, paint) }
-        strokeRound(c, pr, 8f * s, 0x60C49A62.toInt(), 1f * s)
+        strokeRound(c, pr, 6f * s, 0x70968D7C.toInt(), 1f * s)
         val vx = pr.right + 10f * s
-        drawText(c, p.name, vx, card.top + 10f * s, 15f * s, COL_TEXT)
+        drawText(c, p.name, vx, card.top + 10f * s, 15f * s, COL_TEXT, true)
         drawTextRight(c, "Lv.${p.level}", card.right - 12f * s, card.top + 10f * s, 14f * s, COL_ACCENT2)
-        val barX = card.left + 96f * s
-        val barW = card.width() - 96f * s - 60f * s
+        val barX = card.left + 92f * s
+        val barW = card.width() - 92f * s - 56f * s
         val rows = listOf(
-            Triple("生命", p.hp / p.maxHp, 0xFFFF6B5C.toInt()),
-            Triple("体力", p.stamina / p.maxStamina, 0xFFFFE066.toInt()),
-            Triple("精神", p.mental / p.maxMental, 0xFF7CC7E8.toInt()),
-            Triple("疲劳", p.fatigue / p.maxFatigue, 0xFFE09A4A.toInt()),
-            Triple("辐射", p.radiation / p.maxRadiation, 0xFFA4E05A.toInt()),
+            Triple("生命", p.hp / p.maxHp, 0xFFB05240.toInt()),
+            Triple("体力", p.stamina / p.maxStamina, 0xFFC9A24A.toInt()),
+            Triple("精神", p.mental / p.maxMental, 0xFF7494A0.toInt()),
+            Triple("疲劳", p.fatigue / p.maxFatigue, 0xFFA47646.toInt()),
+            Triple("辐射", p.radiation / p.maxRadiation, 0xFF869A5C.toInt()),
         )
         for (i in rows.indices) {
             val y = card.top + 36f * s + i * 19f * s
             drawText(c, rows[i].first, barX, y - 2f * s, 11f * s, COL_MUTED)
-            drawBar(c, RectF(barX + 34f * s, y + 4f * s, barX + 34f * s + barW, y + 12f * s), rows[i].second.toFloat(), rows[i].third)
-            drawTextRight(c, rows[i].second.let { (it * (if (i == 0) p.maxHp else if (i == 1) p.maxStamina else if (i == 2) p.maxMental else if (i == 3) p.maxFatigue else p.maxRadiation)).toInt().toString() }, card.right - 12f * s, y - 2f * s, 10f * s, COL_MUTED)
+            drawBar(c, RectF(barX + 34f * s, y + 4f * s, barX + 34f * s + barW, y + 11f * s), rows[i].second.toFloat(), rows[i].third)
+            val maxV = when (i) { 0 -> p.maxHp; 1 -> p.maxStamina; 2 -> p.maxMental; 3 -> p.maxFatigue; else -> p.maxRadiation }
+            drawTextRight(c, (rows[i].second * maxV).toInt().toString(), card.right - 12f * s, y - 2f * s, 10f * s, COL_MUTED)
         }
         val exY = card.bottom - 26f * s
         drawText(c, "经验", card.left + 12f * s, exY, 11f * s, COL_MUTED)
-        drawBar(c, RectF(card.left + 46f * s, exY + 4f * s, card.left + 166f * s, exY + 10f * s), (p.xp.toFloat() / max(1, p.xpNext)), 0xFFC79BFF.toInt())
+        drawBar(c, RectF(card.left + 46f * s, exY + 4f * s, card.left + 166f * s, exY + 10f * s), (p.xp.toFloat() / max(1, p.xpNext)), 0xFF9284A6.toInt())
         drawText(c, "${p.xp}/${p.xpNext}", card.left + 172f * s, exY, 10f * s, COL_MUTED)
         drawTextRight(c, "金币 ${p.money}", card.right - 12f * s, exY, 11f * s, COL_ACCENT2)
 
-        // 右上任务
-        val qcard = RectF(vw - 292f * s, 50f * s, vw - 12f * s, 206f * s)
-        panelBox(c, qcard)
-        drawText(c, "当前任务", qcard.left + 12f * s, qcard.top + 10f * s, 13f * s, COL_ACCENT2)
-        var qy = qcard.top + 32f * s
+        // 右上小地图 + 任务追踪
+        val rightX = vw - 12f * s
+        var nextY = 46f * s
+        if (game.config.minimap) {
+            val mapSize = 142f * s
+            drawMinimap(c, rightX - mapSize, nextY, mapSize)
+            nextY += mapSize + 8f * s
+        }
+        val qcard = RectF(rightX - 236f * s, nextY, rightX, nextY + 118f * s)
+        panelBox(c, qcard, 0xE614120F.toInt(), 0x48968D7C.toInt(), 8f * s)
+        drawText(c, "任务", qcard.left + 12f * s, qcard.top + 8f * s, 12f * s, COL_ACCENT2, true)
+        var qy = qcard.top + 28f * s
         var shown = 0
         for ((id, q) in game.data.quests) {
             val st = game.quests.states[id] ?: continue
@@ -1077,111 +1224,110 @@ class GameView(
                 for (line in lines) {
                     drawText(c, line, qcard.left + 18f * s, qy, 11f * s, COL_MUTED)
                     qy += 14f * s
-                    if (qy > qcard.bottom - 12f * s) break
+                    if (qy > qcard.bottom - 10f * s) break
                 }
             }
-            qy += 4f * s
-            if (++shown >= 2 || qy > qcard.bottom - 14f * s) break
+            qy += 3f * s
+            if (++shown >= 2 || qy > qcard.bottom - 12f * s) break
         }
-
-        // 底部导航
-        val navLabels = listOf("背包" to "inventory", "制作" to "crafting", "任务" to "quests", "故事" to "storybook", "地图" to "map", "农田" to "farm", "菜单" to "menu")
-        val bw = 84f * s
-        val bh = 32f * s
-        val gap = 6f * s
-        val totalW = (bw + gap) * navLabels.size - gap
-        var bx = (vw - totalW) / 2f
-        val by = vh - 42f * s
-        for ((label, panel) in navLabels) {
-            button(c, RectF(bx, by, bx + bw, by + bh), label, true, false, 13f * s) {
-                openPanel(panel)
-            }
-            bx += bw + gap
-        }
-        drawTextCenter(c, "左下摇杆移动 · 点击地面行走 · 右下按钮操作", vw / 2f, vh - 66f * s, 11f * s, 0x99A89A86.toInt())
 
         // 任务指引文字
         val comp = game.questCompass()
         if (comp.valid) {
             val dist = hypot(comp.x - game.player.x, comp.y - game.player.y) / World.TILE
             val txt = "目标：${comp.label} · 距离 ${dist.toInt()} 格"
-            val cw = textWidth(txt, 13f * s) + 24f * s
-            fillRound(c, RectF(vw / 2f - cw / 2f, 86f * s, vw / 2f + cw / 2f, 112f * s), 12f * s, 0xD714100C.toInt())
-            drawTextCenter(c, txt, vw / 2f, 91f * s, 13f * s, 0xFFFFE096.toInt())
+            val cw = textWidth(txt, 12f * s) + 22f * s
+            fillRound(c, RectF(vw / 2f - cw / 2f, 82f * s, vw / 2f + cw / 2f, 106f * s), 5f * s, 0xC814120F.toInt())
+            drawTextCenter(c, txt, vw / 2f, 87f * s, 12f * s, 0xFFD6BA80.toInt())
         }
-        // 快捷物品栏（点击使用）
-        val qsW = 78f * s; val qsH = 28f * s; val qsGap = 6f * s
-        val qsTotal = (qsW + qsGap) * 4f - qsGap
-        var qsX = vw / 2f - qsTotal / 2f
-        val qsY = vh - 122f * s
-        for (i in 0 until 4) {
-            button(c, RectF(qsX, qsY, qsX + qsW, qsY + qsH), "${i + 1} ${game.quickSlotLabel(i)}", true, false, 12f * s) {
-                game.quickUse(i)
-            }
-            qsX += qsW + qsGap
-        }
-        // 武器与弹药
-        val winfo = "武器：" + game.weaponInfo()
-        val ww = textWidth(winfo, 13f * s) + 22f * s
-        fillRound(c, RectF(vw / 2f - ww / 2f, vh - 86f * s, vw / 2f + ww / 2f, vh - 60f * s), 10f * s, 0xDC14100C.toInt())
-        drawTextCenter(c, winfo, vw / 2f, vh - 81f * s, 13f * s, COL_ACCENT2)
         // 首领血条
         val boss = game.enemies.enemies.firstOrNull { it.boss && it.aggro && !it.dead }
         if (boss != null) {
             val bw2 = 360f * s
             val bx2 = vw / 2f - bw2 / 2f
-            val by2 = 46f * s
-            fillRound(c, RectF(bx2 - 10f * s, by2 - 4f * s, bx2 + bw2 + 10f * s, by2 + 30f * s), 8f * s, 0xE6140C0A.toInt())
-            drawTextCenter(c, "${boss.name}  Lv.${boss.level}  阶段 ${boss.phase}", vw / 2f, by2 - 1f * s, 13f * s, 0xFFFFB4A0.toInt(), true)
-            drawBar(c, RectF(bx2, by2 + 19f * s, bx2 + bw2, by2 + 26f * s), (boss.hp / max(1.0, boss.maxHp)).toFloat(), 0xFFFF5A3C.toInt())
+            val by2 = 44f * s
+            fillRound(c, RectF(bx2 - 10f * s, by2 - 4f * s, bx2 + bw2 + 10f * s, by2 + 30f * s), 6f * s, 0xE6110C0A.toInt())
+            drawTextCenter(c, "${boss.name}  Lv.${boss.level}  阶段 ${boss.phase}", vw / 2f, by2 - 1f * s, 13f * s, 0xFFE6C4AA.toInt(), true)
+            drawBar(c, RectF(bx2, by2 + 19f * s, bx2 + bw2, by2 + 25f * s), (boss.hp / max(1.0, boss.maxHp)).toFloat(), 0xFFAA4230.toInt())
         }
 
+        // 武器与快捷物品栏（方格 + 图标）
+        drawTextCenter(c, game.weaponInfo(), vw / 2f, vh - 126f * s, 12f * s, COL_MUTED)
+        val slotSize = 42f * s; val slotGap = 6f * s
+        val qsTotal = (slotSize + slotGap) * 4f - slotGap
+        val qsX = vw / 2f - qsTotal / 2f
+        val qsY = vh - 100f * s
+        for (i in 0 until 4) {
+            val slot = RectF(qsX + i * (slotSize + slotGap), qsY, qsX + i * (slotSize + slotGap) + slotSize, qsY + slotSize)
+            val itemId = game.quickSlotItem(i)
+            fillRound(c, slot, 5f * s, 0xE614120F.toInt())
+            strokeRound(c, slot, 5f * s, if (itemId.isEmpty()) 0x60968D7C.toInt() else 0x82C99A4A.toInt(), 1f * s)
+            drawText(c, "${i + 1}", slot.left + 4f * s, slot.top + 2f * s, 9f * s, COL_MUTED)
+            if (itemId.isNotEmpty()) {
+                drawItemIcon(c, itemId, slot)
+                val cnt = p.countItem(itemId)
+                if (cnt > 1) drawTextRight(c, "$cnt", slot.right - 4f * s, slot.bottom - 13f * s, 10f * s, COL_TEXT)
+            }
+            hit(slot) { game.quickUse(i) }
+        }
+
+        // 底部功能栏（含设置）
+        val navLabels = listOf("背包" to "inventory", "制作" to "crafting", "任务" to "quests", "故事" to "storybook",
+            "地图" to "map", "农田" to "farm", "设置" to "settings", "菜单" to "menu")
+        val bw = 74f * s
+        val bh = 28f * s
+        val gap = 6f * s
+        val totalW = (bw + gap) * navLabels.size - gap
+        var bx = (vw - totalW) / 2f
+        val by = vh - 42f * s
+        for ((label, panel) in navLabels) {
+            button(c, RectF(bx, by, bx + bw, by + bh), label, true, false, 12f * s) {
+                openPanel(panel)
+            }
+            bx += bw + gap
+        }
+        drawTextCenter(c, "左下摇杆移动 · 点击地面行走 · 右下按钮操作", vw / 2f, vh - 64f * s, 10.5f * s, 0xA0968D7C.toInt())
+
         // 虚拟摇杆
-        joyCx = 132f * s
-        joyCy = vh - 150f * s
-        joyR = 72f * s
+        joyCx = 128f * s
+        joyCy = vh - 146f * s
+        joyR = 68f * s
         paint.style = Paint.Style.FILL
-        paint.color = 0xB0201810.toInt()
+        paint.color = 0xA8161411.toInt()
         c.drawCircle(joyCx, joyCy, joyR, paint)
-        stroke.color = 0x52C49A62.toInt(); stroke.strokeWidth = 2f * s
+        stroke.color = 0x70968D7C.toInt(); stroke.strokeWidth = 2f * s
         c.drawCircle(joyCx, joyCy, joyR, stroke)
-        stroke.color = 0x3CC49A62.toInt(); stroke.strokeWidth = 1f * s
+        stroke.color = 0x48968D7C.toInt(); stroke.strokeWidth = 1f * s
         c.drawCircle(joyCx, joyCy, joyR * 0.62f, stroke)
         val kx = joyCx + axisX * joyR
         val ky = joyCy + axisY * joyR
-        paint.color = 0xFFC07A3C.toInt()
-        c.drawCircle(kx, ky, 26f * s, paint)
-        stroke.color = 0x8CFFDCAA.toInt(); stroke.strokeWidth = 2f * s
-        c.drawCircle(kx, ky, 26f * s, stroke)
+        paint.color = 0xFF8E5A36.toInt()
+        c.drawCircle(kx, ky, 24f * s, paint)
+        stroke.color = 0x9CD2A65C.toInt(); stroke.strokeWidth = 2f * s
+        c.drawCircle(kx, ky, 24f * s, stroke)
 
-        // 动作按钮
-        val attackX = vw - 96f * s
-        val attackY = vh - 122f * s
-        circleButton(c, attackX, attackY, 50f * s, "攻击", 17f * s, 0xFFC9722C.toInt(), 0xFFFF9E5A.toInt(), 0xFF1C1008.toInt()) {
+        // 动作按钮（低饱和生存风）
+        val attackX = vw - 92f * s
+        val attackY = vh - 118f * s
+        circleButton(c, attackX, attackY, 48f * s, "攻击", 17f * s, 0xFF8E4B2A.toInt(), 0xFFC99A4A.toInt(), 0xFFF0E6D2.toInt()) {
             game.attackAutoAim()
         }
-        circleButton(c, vw - 188f * s, vh - 78f * s, 34f * s, game.interactShortLabel(), 13f * s, 0xF22A2018.toInt(), 0x73C49A62.toInt(), COL_TEXT) {
+        val darkFill = 0xF2201C17.toInt(); val darkBorder = 0x8C968D7C.toInt()
+        circleButton(c, vw - 184f * s, vh - 76f * s, 33f * s, game.interactShortLabel(), 13f * s, darkFill, darkBorder, COL_TEXT) {
             game.interact()
         }
-        circleButton(c, vw - 94f * s, vh - 232f * s, 32f * s, "恢复", 12f * s, 0xF22A2018.toInt(), 0x73C49A62.toInt(), COL_TEXT) {
+        circleButton(c, vw - 90f * s, vh - 226f * s, 31f * s, "恢复", 12f * s, darkFill, darkBorder, COL_TEXT) {
             game.quickHeal()
         }
-        circleButton(c, vw - 190f * s, vh - 232f * s, 30f * s, "换武器", 11f * s, 0xF22A2018.toInt(), 0x73C49A62.toInt(), COL_TEXT) {
+        circleButton(c, vw - 186f * s, vh - 226f * s, 29f * s, "换武器", 11f * s, darkFill, darkBorder, COL_TEXT) {
             game.cycleWeapon()
         }
-        circleButton(c, vw - 190f * s, vh - 164f * s, 30f * s, "闪避", 12f * s, 0xF22A2018.toInt(), 0x73C49A62.toInt(), COL_TEXT) {
+        circleButton(c, vw - 186f * s, vh - 160f * s, 29f * s, "闪避", 12f * s, darkFill, darkBorder, COL_TEXT) {
             game.dodge()
         }
     }
 
-    private fun drawChip(c: Canvas, x: Float, y: Float, text: String): Float {
-        val w = textWidth(text, 13f * s) + 24f * s
-        val rr = RectF(x, y, x + w, y + 28f * s)
-        fillRound(c, rr, 14f * s, 0xEB18130E.toInt())
-        strokeRound(c, rr, 14f * s, 0x60C49A62.toInt(), 1f * s)
-        drawTextCenter(c, text, x + w / 2f, y + 6f * s, 13f * s, COL_TEXT)
-        return x + w + 8f * s
-    }
+    private fun GetFps(): Int = (1.0 / max(0.001, lastDt)).toInt()
 
     private fun drawToasts(c: Canvas) {
         var y = 216f * s
@@ -1202,41 +1348,52 @@ class GameView(
 
     // ===== 标题 =====
     private fun drawTitle(c: Canvas) {
-        drawCover(c, bitmaps.get("title_bg"), RectF(0f, 0f, vw.toFloat(), vh.toFloat()))
-        val shade = LinearGradient(0f, 0f, 0f, vh.toFloat(), intArrayOf(0x550A0705, 0xD80A0705.toInt()), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
+        val bg = bitmaps.get("title_bg_v2") ?: bitmaps.get("title_bg")
+        drawCover(c, bg, RectF(0f, 0f, vw.toFloat(), vh.toFloat()))
+        val shade = LinearGradient(0f, 0f, 0f, vh.toFloat(), intArrayOf(0x300A0907, 0xC00A0907.toInt()), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
         paint.shader = shade
         paint.style = Paint.Style.FILL
         paint.color = Color.WHITE
         c.drawRect(0f, 0f, vw.toFloat(), vh.toFloat(), paint)
         paint.shader = null
-        val left = vw * 0.08f
-        val top = vh * 0.20f
-        val badge = RectF(left, top - 44f * s, left + 280f * s, top - 14f * s)
-        fillRound(c, badge, 15f * s, 0xAA140E09.toInt())
-        strokeRound(c, badge, 15f * s, 0x78FFB45E.toInt(), 1f * s)
-        drawTextCenter(c, "v2.0.0 · 俯视角 2D 手游", badge.centerX(), badge.top + 6f * s, 12f * s, COL_ACCENT2)
-        drawText(c, "末日生存者", left, top, 72f * s, 0xFFF4EAD8.toInt(), true)
-        drawText(c, "红色黎明之后，活下去。", left + 4f * s, top + 90f * s, 20f * s, 0xFFD5C4AB.toInt())
+        val side = LinearGradient(0f, 0f, vw * 0.62f, 0f, intArrayOf(0xB40A0907.toInt(), 0x000A0907), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
+        paint.shader = side
+        c.drawRect(0f, 0f, vw * 0.62f, vh.toFloat(), paint)
+        paint.shader = null
 
-        val bw = 260f * s
-        val bh = 44f * s
-        val gap = 10f * s
-        var by = top + 142f * s
-        button(c, RectF(left, by, left + bw, by + bh), "新游戏", true, true, 19f * s) { openPanel("newgame") }
+        val left = vw * 0.075f
+        val top = vh * 0.18f
+        drawText(c, "末日生存者", left + 3f * s, top + 3f * s, 70f * s, 0x90000000.toInt(), true)
+        drawText(c, "末日生存者", left, top, 70f * s, 0xFFE8DECC.toInt(), true)
+        drawText(c, "红色黎明之后，活下去。", left + 3f * s, top + 88f * s, 18f * s, 0xE6C6BAA4.toInt())
+        paint.color = 0xC8C99A4A.toInt()
+        c.drawRect(left, top + 122f * s, left + 88f * s, top + 124.5f * s, paint)
+
+        val bw = 250f * s
+        val bh = 38f * s
+        val gap = 8f * s
+        var by = top + 146f * s
+        val hasAuto = game.saves.list().any { it.slot == "auto" && it.exists }
+        val hasAny = game.saves.list().any { it.exists }
+        button(c, RectF(left, by, left + bw, by + bh), "新游戏", true, true, 17f * s) { openPanel("newgame") }
         by += bh + gap
-        val hasSave = game.saves.list().any { it.exists }
-        button(c, RectF(left, by, left + bw, by + bh), if (hasSave) "继续游戏" else "继续游戏（无存档）", hasSave, false, 18f * s) { openPanel("saves") }
+        button(c, RectF(left, by, left + bw, by + bh), "继续游戏", hasAuto, false, 16f * s) { game.load("auto") }
         by += bh + gap
-        button(c, RectF(left, by, left + bw, by + bh), "故事书", true, false, 18f * s) { openPanel("storybook") }
+        button(c, RectF(left, by, left + bw, by + bh), "读取存档", hasAny, false, 16f * s) { openPanel("saves") }
         by += bh + gap
-        button(c, RectF(left, by, left + bw, by + bh), "MOD 管理", true, false, 18f * s) { openPanel("mods") }
+        button(c, RectF(left, by, left + bw, by + bh), "故事书", true, false, 16f * s) { openPanel("storybook") }
         by += bh + gap
-        button(c, RectF(left, by, left + bw, by + bh), "操作说明", true, false, 18f * s) { openPanel("help") }
-        drawText(c, "Kotlin 手游独立工程 · 横屏触屏 GUI · 素材由 Seedream 生成", left, vh - 30f * s, 12f * s, 0x8CE8DFD0.toInt())
+        button(c, RectF(left, by, left + bw, by + bh), "MOD 管理", true, false, 16f * s) { openPanel("mods") }
+        by += bh + gap
+        button(c, RectF(left, by, left + bw, by + bh), "设置", true, false, 16f * s) { openPanel("settings") }
+        by += bh + gap
+        button(c, RectF(left, by, left + bw, by + bh), "操作说明", true, false, 16f * s) { openPanel("help") }
+        drawText(c, "v2.0.0", left, vh - 28f * s, 11f * s, 0x96DCD2BE.toInt())
     }
 
     // ===== 面板 =====
     private fun openPanel(name: String) {
+        game.playSound("open")
         game.panel = name
         panelPage = 0
         farmTab = 0
@@ -1256,6 +1413,7 @@ class GameView(
     }
 
     private fun closePanel() {
+        game.playSound("close")
         game.panel = ""
         panelPage = 0
     }
@@ -1272,6 +1430,7 @@ class GameView(
         "farm" -> "农田管理"
         "menu" -> "游戏菜单"
         "help" -> "操作说明"
+        "settings" -> "设置"
         else -> id
     }
 
@@ -1302,6 +1461,7 @@ class GameView(
             "farm" -> panelFarm(c, body)
             "menu" -> panelMenu(c, body)
             "help" -> panelHelp(c, body)
+            "settings" -> panelSettings(c, body)
         }
     }
 
@@ -1481,8 +1641,8 @@ class GameView(
             val card = RectF(body.left, y, body.left + leftW, y + 66f * s)
             panelBox(c, card, 0x9614100C.toInt(), 0x60C49A62.toInt(), 9f * s)
             val glyph = RectF(body.left + 8f * s, y + 10f * s, body.left + 50f * s, y + 52f * s)
-            fillRound(c, glyph, 8f * s, 0xFF3D2F20.toInt())
-            drawTextCenter(c, item.name.take(2), glyph.centerX(), glyph.top + 12f * s, 15f * s, COL_ACCENT2, true)
+            fillRound(c, glyph, 7f * s, 0xFF24201B.toInt())
+            drawItemIcon(c, e.id, glyph)
             drawText(c, "${item.name} ×${e.count}", body.left + 60f * s, y + 7f * s, 14f * s, COL_TEXT, true)
             drawText(c, "${item.type} · 重量 ${(item.weight * 10).toInt() / 10.0} · ${item.description.take(18)}", body.left + 60f * s, y + 30f * s, 11f * s, COL_MUTED)
             val equippable = item.equipSlot.isNotEmpty() || item.type in setOf("weapon", "armor", "helmet", "backpack")
@@ -1839,9 +1999,77 @@ class GameView(
         }
     }
 
+    private fun toggleSettingRow(c: Canvas, x: Float, y: Float, w: Float, label: String, value: Boolean, onChange: () -> Unit) {
+        drawText(c, label, x, y + 7f * s, 13f * s, COL_TEXT)
+        button(c, RectF(x + w - 68f * s, y, x + w, y + 28f * s), if (value) "开启" else "关闭", true, value, 12f * s) { onChange() }
+    }
+
+    private fun stepperSettingRow(c: Canvas, x: Float, y: Float, w: Float, label: String, value: Int, minV: Int, maxV: Int, step: Int, suffix: String, onChange: (Int) -> Unit): Float {
+        val rowH = 30f * s
+        drawText(c, label, x, y + 7f * s, 13f * s, COL_TEXT)
+        button(c, RectF(x + w - 150f * s, y, x + w - 122f * s, y + rowH), "-", value > minV, false, 15f * s) { onChange(max(minV, value - step)) }
+        button(c, RectF(x + w - 30f * s, y, x + w, y + rowH), "+", value < maxV, false, 15f * s) { onChange(min(maxV, value + step)) }
+        drawTextRight(c, "$value$suffix", x + w - 38f * s, y + 7f * s, 13f * s, COL_ACCENT2)
+        return y + rowH + 6f * s
+    }
+
+    private fun panelSettings(c: Canvas, body: RectF) {
+        val colW = (body.width() - 34f * s) / 2f
+        val lx = body.left
+        val rx = body.left + colW + 34f * s
+        var ly = body.top + 2f * s
+        var ry = body.top + 2f * s
+        val cfg = game.config
+
+        drawText(c, "游戏", lx, ly, 14f * s, COL_ACCENT2, true)
+        drawText(c, "画面与音频", rx, ry, 14f * s, COL_ACCENT2, true)
+        ly += 28f * s; ry += 28f * s
+
+        drawText(c, "难度", lx, ly + 7f * s, 13f * s, COL_TEXT)
+        val dLabels = listOf("轻松" to "easy", "标准" to "normal", "硬核" to "hard")
+        for (i in dLabels.indices) {
+            val active = cfg.difficulty == dLabels[i].second
+            button(c, RectF(lx + colW - 210f * s + i * 72f * s, ly, lx + colW - 144f * s + i * 72f * s, ly + 28f * s), dLabels[i].first, true, active, 12f * s) {
+                cfg.difficulty = dLabels[i].second; game.saveSettings()
+            }
+        }
+        ly += 38f * s
+        ly = stepperSettingRow(c, lx, ly, colW, "自动存档", cfg.autosaveInterval, 10, 120, 5, "秒") { cfg.autosaveInterval = it; game.saveSettings() }
+        toggleSettingRow(c, lx, ly, colW, "屏幕震动", cfg.screenShake) { cfg.screenShake = !cfg.screenShake; game.saveSettings() }; ly += 34f * s
+        toggleSettingRow(c, lx, ly, colW, "伤害数字", cfg.damageNumbers) { cfg.damageNumbers = !cfg.damageNumbers; game.saveSettings() }; ly += 34f * s
+        toggleSettingRow(c, lx, ly, colW, "目标锁定", cfg.targetLock) { cfg.targetLock = !cfg.targetLock; game.saveSettings() }; ly += 34f * s
+        toggleSettingRow(c, lx, ly, colW, "小地图", cfg.minimap) { cfg.minimap = !cfg.minimap; game.saveSettings() }; ly += 34f * s
+        toggleSettingRow(c, lx, ly, colW, "显示帧率", cfg.showFps) { cfg.showFps = !cfg.showFps; game.saveSettings() }; ly += 34f * s
+        toggleSettingRow(c, lx, ly, colW, "震动反馈", cfg.vibration) { cfg.vibration = !cfg.vibration; game.saveSettings() }; ly += 34f * s
+
+        ry = stepperSettingRow(c, rx, ry, colW, "亮度", cfg.brightness, 70, 130, 5, "") { cfg.brightness = it; game.saveSettings() }
+        ry = stepperSettingRow(c, rx, ry, colW, "界面缩放", cfg.uiScale, 85, 120, 5, "%") { cfg.uiScale = it; game.saveSettings() }
+        drawText(c, "粒子密度", rx, ry + 7f * s, 13f * s, COL_TEXT)
+        val pLabels = listOf("低" to "low", "中" to "medium", "高" to "high")
+        for (i in pLabels.indices) {
+            val active = cfg.particleDensity == pLabels[i].second
+            button(c, RectF(rx + colW - 210f * s + i * 72f * s, ry, rx + colW - 144f * s + i * 72f * s, ry + 28f * s), pLabels[i].first, true, active, 12f * s) {
+                cfg.particleDensity = pLabels[i].second; game.saveSettings()
+            }
+        }
+        ry += 38f * s
+        toggleSettingRow(c, rx, ry, colW, "全屏", cfg.fullscreen) { cfg.fullscreen = !cfg.fullscreen; game.saveSettings() }; ry += 34f * s
+        ry = stepperSettingRow(c, rx, ry, colW, "主音量", cfg.masterVolume, 0, 100, 5, "") { cfg.masterVolume = it; game.saveSettings(); game.playSound("click") }
+        ry = stepperSettingRow(c, rx, ry, colW, "音效音量", cfg.sfxVolume, 0, 100, 5, "") { cfg.sfxVolume = it; game.saveSettings(); game.playSound("click") }
+        ry = stepperSettingRow(c, rx, ry, colW, "音乐音量", cfg.musicVolume, 0, 100, 5, "") { cfg.musicVolume = it; game.saveSettings() }
+
+        val bottom = max(ly, ry) + 8f * s
+        button(c, RectF(lx, bottom, lx + 150f * s, bottom + 36f * s), "恢复默认", fontSize = 13f * s) {
+            cfg.reset(); game.saveSettings()
+        }
+        button(c, RectF(body.right - 170f * s, bottom, body.right, bottom + 36f * s), "保存并返回", true, true, 14f * s) {
+            game.saveSettings(); closePanel()
+        }
+    }
+
     private fun panelMenu(c: Canvas, body: RectF) {
-        val half = body.width() * 0.46f
-        panelBox(c, RectF(body.left, body.top, body.left + half, body.top + 300f * s), 0x9614100C.toInt(), 0x60C49A62.toInt(), 10f * s)
+        val half = body.width() * 0.44f
+        panelBox(c, RectF(body.left, body.top, body.left + half, body.top + 280f * s), 0xC812110E.toInt(), 0x50968D7C.toInt(), 8f * s)
         var ly = body.top + 12f * s
         drawText(c, "当前进度", body.left + 12f * s, ly, 14f * s, COL_ACCENT2, true)
         ly += 26f * s
@@ -1855,7 +2083,7 @@ class GameView(
         kv("天气", "${World.weatherName(game.weather)} · ${game.temperature}°C")
         kv("世界种子", game.world.seedText)
         kv("当前剧情", game.story.active()?.title ?: "无")
-        kv("音效", if (game.settings["audio"] == true) "开启" else "关闭")
+        kv("难度", when (game.config.difficulty) { "easy" -> "轻松"; "hard" -> "硬核"; else -> "标准" })
         kv("击败敌人", (game.player.stats["kills"] ?: 0).toString())
         val bx = body.left + half + 18f * s
         val bw = body.width() - half - 18f * s
@@ -1876,9 +2104,7 @@ class GameView(
         by += bh + gap
         button(c, RectF(bx, by, bx + bw, by + bh), "MOD 管理", fontSize = 13f * s) { openPanel("mods") }
         by += bh + gap
-        button(c, RectF(bx, by, bx + bw, by + bh), "音效：${if (game.settings["audio"] == true) "开" else "关"}", fontSize = 13f * s) {
-            game.settings["audio"] = !(game.settings["audio"] ?: true)
-        }
+        button(c, RectF(bx, by, bx + bw, by + bh), "设置", fontSize = 13f * s) { openPanel("settings") }
         by += bh + gap
         button(c, RectF(bx, by, bx + bw, by + bh), "保存并返回标题", fontSize = 13f * s) {
             closePanel()
@@ -1887,12 +2113,11 @@ class GameView(
     }
 
     private fun panelHelp(c: Canvas, body: RectF) {
-        val text = "操作：左下虚拟摇杆移动（推到底自动冲刺）；点击地面自动行走；右下「攻击」按住可连续攻击并自动朝向最近敌人（近战弧光 / 远程弹道），「互动」根据附近目标变为交谈/采集/探索/休息/农田/设施/搜索，「恢复」快捷使用物品，「换武器」切换背包武器，「闪避」翻滚躲避并短暂无敌；1-4 快捷物品可点击；底部栏打开背包/制作/任务/故事/地图/农田/菜单。\n\n" +
-            "战斗：装备近战或远程武器（手枪/霰弹枪/突击步枪/弓，远程消耗弹药）；敌人攻击前有前摇与红色范围预警圈，注意走位躲避；受击后有短暂无敌帧；BOSS 分阶段并显示顶部血条。\n\n" +
-            "玩法循环：探索地点 → 采集资源 → 制作武器/护甲/药品/弹药 → 击败变异生物与 BOSS → 完成任务领取奖励 → 在世界农田地块种植作物 → 回营地休息保存。\n\n" +
-            "世界：每个存档由种子生成独立地图，柏林噪音决定地形、天气、温度与资源；地形与资源来自原版全部内容（90 件物品、22 种敌人、30 个配方、13 个任务、15 个 NPC、9 种地形、11 种作物、11 种野生动物、16 篇官方故事）。\n\n" +
-            "特色系统：故事书（官方故事 / 剧情生成器 / 玩家投稿 / MOD 故事）；剧情生成器支持事前生成与实时续写，可调好坏、明暗、丰富度、恐怖元素、适应走向；MOD 为 JSON 数据包，导入即用。\n\n" +
-            "存档：自动存档 + 3 个手动槽位，JSON 格式与 C++ 端完全一致，可互相拷贝读取。"
+        val text = "操作：左下虚拟摇杆移动（推到底自动冲刺）；点击地面自动行走；右下「攻击」按住可连续攻击并自动朝向最近敌人，「互动」根据附近目标变为交谈/采集/探索/休息/农田/设施/搜索，「恢复」快捷使用物品，「换武器」切换背包武器，「闪避」翻滚躲避并短暂无敌；1-4 快捷物品可点击；底部栏打开背包/制作/任务/故事/地图/农田/设置/菜单。\n\n" +
+            "战斗：近战武器弧形攻击；远程武器消耗弹药；敌人攻击前有前摇与范围预警圈；击败敌人掉落地面拾取物，靠近自动拾取；BOSS 分三阶段并显示顶部血条。\n\n" +
+            "生存：探索地点、搜索补给箱、采集资源、制作装备与药品、在营地工作台制作、告示板查看任务、世界农田种植作物、在营地休息保存。\n\n" +
+            "设置：可在标题或游戏内「设置」调整难度、自动存档间隔、屏幕震动、伤害数字、目标锁定、小地图、帧率、亮度、界面缩放、粒子密度、全屏与音量。\n\n" +
+            "存档：自动存档 + 3 个手动槽位；存档为 JSON 格式，与电脑端互通。"
         drawWrapped(c, text, body.left, body.top + 4f * s, body.width() - 20f * s, 13f * s, COL_TEXT, 22f * s)
     }
 

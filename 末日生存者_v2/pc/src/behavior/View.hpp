@@ -44,7 +44,7 @@ public:
         const double T = World::TILE;
         double camX = r.camera.x;
         double camY = r.camera.y;
-        if (game.screenShake > 0.001) {
+        if (game.screenShake > 0.001 && game.config.screenShake) {
             r.setCamera(static_cast<float>(camX + std::sin(time_ * 97.0) * game.screenShake * 16.0),
                         static_cast<float>(camY + std::cos(time_ * 83.0) * game.screenShake * 16.0));
             camX = r.camera.x;
@@ -274,7 +274,7 @@ public:
         }
 
         // 当前自动瞄准目标标记
-        if (const EnemyInstance* target = game.nearestEnemyInRange(24.0)) {
+        if (game.config.targetLock) if (const EnemyInstance* target = game.nearestEnemyInRange(24.0)) {
             float tx = static_cast<float>(target->x);
             float ty = static_cast<float>(target->y);
             float rr = static_cast<float>(target->radius) + 12.0f;
@@ -381,6 +381,13 @@ public:
             DrawRectangle(0, 0, static_cast<int>(r.width), static_cast<int>(r.height), Color{8, 10, 28, static_cast<unsigned char>(darkness * 255)});
             Vector2 ps = r.worldToScreen(static_cast<float>(game.player.x), static_cast<float>(game.player.y));
             DrawCircleGradient(static_cast<int>(ps.x), static_cast<int>(ps.y), 300.0f, Color{8, 10, 28, 0}, Color{8, 10, 28, static_cast<unsigned char>(darkness * 220)});
+        }
+        if (game.config.brightness < 100) {
+            int a = static_cast<int>((100 - game.config.brightness) * 2.2f);
+            DrawRectangle(0, 0, static_cast<int>(r.width), static_cast<int>(r.height), Color{0, 0, 0, static_cast<unsigned char>(std::min(180, a))});
+        } else if (game.config.brightness > 100) {
+            int a = static_cast<int>((game.config.brightness - 100) * 1.2f);
+            DrawRectangle(0, 0, static_cast<int>(r.width), static_cast<int>(r.height), Color{255, 248, 235, static_cast<unsigned char>(std::min(60, a))});
         }
         if (game.player.hitFlash > 0.0) {
             DrawRectangle(0, 0, static_cast<int>(r.width), static_cast<int>(r.height), Color{190, 30, 20, static_cast<unsigned char>(game.player.hitFlash * 140)});

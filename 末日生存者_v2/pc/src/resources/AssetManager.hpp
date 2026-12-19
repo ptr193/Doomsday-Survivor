@@ -50,6 +50,8 @@ public:
 
     void registerDefaults() {
         registerImage("title_bg", "images/title_bg.jpg");
+        registerImage("title_bg_v2", "images/title_bg_v2.jpg");
+        registerImage("ui_panel_tex", "images/ui_panel_tex.jpg");
         registerImage("terrain_grass", "images/terrain_grass.jpg");
         registerImage("terrain_ruins", "images/terrain_ruins.jpg");
         registerImage("terrain_water", "images/terrain_water.jpg");

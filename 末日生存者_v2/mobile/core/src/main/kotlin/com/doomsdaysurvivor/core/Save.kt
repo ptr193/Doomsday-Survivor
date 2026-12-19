@@ -75,6 +75,12 @@ class SaveManager(private val storage: SaveStorage, var dir: String = "saves") {
         )
     }
 
+    fun saveSettings(text: String) {
+        try { storage.writeFile(path("settings.json"), text) } catch (e: Exception) {}
+    }
+
+    fun loadSettings(): String? = try { storage.readFile(path("settings.json")) } catch (e: Exception) { null }
+
     fun saveLibrary(lib: Map<String, Any?>) {
         try {
             storage.writeFile(path("library.json"), Json.stringify(lib, true))

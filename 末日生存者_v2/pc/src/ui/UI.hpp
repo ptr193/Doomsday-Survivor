@@ -21,6 +21,9 @@ public:
     Rectangle activeClip{0, 0, 0, 0};
     Rectangle bodyRect{0, 0, 0, 0};
 
+    Game* gameRef = nullptr;
+    AssetManager* assetsRef = nullptr;
+
     // 输入状态
     int activeField = -1;
     std::string* boundField = nullptr;
@@ -61,7 +64,8 @@ public:
                "你倒下了 废土不会记住每一个名字 在营地醒来 读取自动存档 返回标题 你从营地醒来 "
                "WASD移动 鼠标左键点击行走 右键或空格攻击 E互动 F快捷恢复 Tab背包 C制作 Q任务 B故事书 M地图 Esc菜单 按住右键或空格连续攻击 武器 弹药 空手 弹药不足 首领 冲锋 范围攻击 咆哮 闪现 闪避 阶段 种植 收获 浇水 除草 查看农田 选择 已选择 作物正在生长 请选择要种植的作物 9mm子弹 霰弹 5.56mm子弹 箭矢 空地 移动 攻击 互动 恢复 工作台 告示板 目标 距离 拾取 故事残页 药 食 水 抗 快捷栏没有可用物品 发现补给与故事残页 靠近拾取 探索时惊动了附近的敌人 交付 领取 营地 研究所 格 数字1 2 3 4 战斗 探索 采集 制作 任务 生存 换武器 闪避 搜索 补给箱 已搜索 没有可切换的武器 收起武器 切换武器 体力不足 无法闪避 这个补给箱已经搜过了 搜索补给箱 发现物资 交谈 采集 探索 休息 农田 设施 互动 空手 搜索：补给箱 已搜索的补给箱 按住 "
                "编号 名称 数量 描述 状态 进度 奖励 材料 产物 所需材料 拥有 目标 前置 分类 难度 "
-               "第一 二 三 四 五 六 七 八 九 十 百 千 万 零 一二三四五六七八九 ";
+               "第一 二 三 四 五 六 七 八 九 十 百 千 万 零 一二三四五六七八九 "
+               "设置 游戏 画面与音频 难度 轻松 标准 硬核 自动存档间隔 秒 屏幕震动 伤害数字 目标锁定 小地图 显示帧率 亮度 界面缩放 粒子密度 低 中 高 全屏 主音量 音效音量 音乐音量 恢复默认 保存并返回 开启 关闭 继续游戏 读取存档 ";
     }
 
     void openPanel(const std::string& name) {
@@ -74,6 +78,7 @@ public:
             storyFilter = "all";
             readingStoryId.clear();
         }
+        if (gameRef) gameRef->playSound("open");
         if (name == "newgame") {
             ngName = "幸存者";
             ngSeed.clear();
@@ -84,6 +89,7 @@ public:
     }
 
     void closePanel() {
+        if (gameRef) gameRef->playSound("close");
         activePanel.clear();
         if (gamePtr) gamePtr->panel.clear();
         scroll = 0.0;
@@ -132,6 +138,7 @@ public:
         r.text(label, rect.x + (rect.width - tw) / 2.0f, rect.y + (rect.height - fontSize) / 2.0f - 1.0f, fontSize, textColor);
         if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
             clickConsumed = true;
+            if (gameRef) gameRef->playSound("click");
             return true;
         }
         return false;
@@ -201,6 +208,8 @@ public:
         clickConsumed = false;
         activeClip = {0, 0, 0, 0};
         modalOpen = false;
+        gameRef = &game;
+        assetsRef = &assets;
         float s = r.uiScale;
 
         if (game.state == GameState::Title) {
@@ -216,98 +225,213 @@ public:
         renderToasts(game, r, s);
     }
 
+    // ===== 纹理面板 / 物品图标 / 小地图 =====
+    void panelTextured(Renderer& r, Rectangle rect, Color fill = Color{22, 20, 17, 240}, Color border = Color{168, 146, 112, 85}) {
+        DrawRectangleRounded(rect, 0.04f, 5, fill);
+        Texture2D* tex = assetsRef ? assetsRef->texture("ui_panel_tex") : nullptr;
+        if (tex && tex->id != 0 && rect.width > 12.0f && rect.height > 12.0f) {
+            Rectangle src{0, 0, static_cast<float>(tex->width), static_cast<float>(tex->height)};
+            Rectangle dst{rect.x + 2, rect.y + 2, rect.width - 4, rect.height - 4};
+            DrawTexturePro(*tex, src, dst, {0, 0}, 0.0f, Color{255, 255, 255, 46});
+        }
+        DrawRectangleRoundedLinesEx(rect, 0.04f, 5, 1.0f, border);
+    }
+
+    void drawItemIcon(Renderer& r, const std::string& id, Rectangle q) {
+        if (!gameRef || id.empty()) return;
+        auto it = gameRef->data.items.find(id);
+        if (it == gameRef->data.items.end()) return;
+        const ItemDef& d = it->second;
+        float cx = q.x + q.width / 2.0f, cy = q.y + q.height / 2.0f;
+        float sz = std::min(q.width, q.height) * 0.30f;
+        bool gun = id.find("gun") != std::string::npos || id.find("pistol") != std::string::npos ||
+                   id.find("rifle") != std::string::npos || id.find("shotgun") != std::string::npos ||
+                   id.find("bow") != std::string::npos;
+        if (d.type == "weapon" || d.equip_slot == "weapon") {
+            if (gun) {
+                DrawRectangleRounded({cx - sz * 1.3f, cy - sz * 0.35f, sz * 2.0f, sz * 0.55f}, 0.2f, 4, Color{196, 190, 176, 255});
+                DrawRectangleRounded({cx - sz * 0.45f, cy + sz * 0.1f, sz * 0.45f, sz * 0.9f}, 0.2f, 4, Color{116, 94, 66, 255});
+                DrawLineEx({cx + sz * 0.5f, cy - sz * 0.35f}, {cx + sz * 1.35f, cy - sz * 0.35f}, 2.2f, Color{196, 190, 176, 255});
+            } else {
+                DrawLineEx({cx - sz, cy + sz}, {cx + sz, cy - sz}, 3.0f, Color{206, 200, 186, 255});
+                DrawLineEx({cx - sz * 1.1f, cy + sz * 0.55f}, {cx - sz * 0.55f, cy + sz * 1.1f}, 4.0f, Color{128, 92, 54, 255});
+            }
+        } else if (d.type == "armor" || d.type == "helmet" || d.equip_slot == "head" || d.equip_slot == "chest") {
+            DrawRectangleRounded({cx - sz * 0.9f, cy - sz, sz * 1.8f, sz * 2.0f}, 0.25f, 5, Color{112, 118, 100, 255});
+            DrawRectangleLinesEx({cx - sz * 0.9f, cy - sz, sz * 1.8f, sz * 2.0f}, 1.5f, Color{196, 190, 170, 180});
+            DrawLineEx({cx, cy - sz * 0.7f}, {cx, cy + sz * 0.7f}, 1.5f, Color{70, 72, 62, 200});
+        } else if (d.type == "food") {
+            DrawCircle(static_cast<int>(cx), static_cast<int>(cy), sz * 0.85f, Color{158, 88, 52, 255});
+            DrawLineEx({cx, cy - sz * 0.8f}, {cx + sz * 0.25f, cy - sz * 1.25f}, 2.0f, Color{112, 140, 80, 255});
+        } else if (d.type == "medicine") {
+            DrawRectangleRounded({cx - sz * 0.65f, cy - sz * 0.8f, sz * 1.3f, sz * 1.8f}, 0.2f, 5, Color{196, 190, 174, 255});
+            DrawRectangle(static_cast<int>(cx - sz * 0.15f), static_cast<int>(cy - sz * 0.2f), static_cast<int>(sz * 0.3f), static_cast<int>(sz * 0.8f), Color{164, 64, 50, 255});
+            DrawRectangle(static_cast<int>(cx - sz * 0.45f), static_cast<int>(cy + sz * 0.05f), static_cast<int>(sz * 0.9f), static_cast<int>(sz * 0.3f), Color{164, 64, 50, 255});
+        } else if (d.type == "drink" || id.find("water") != std::string::npos) {
+            DrawRectangleRounded({cx - sz * 0.55f, cy - sz * 0.85f, sz * 1.1f, sz * 1.8f}, 0.25f, 5, Color{96, 136, 148, 255});
+            DrawRectangle(static_cast<int>(cx - sz * 0.3f), static_cast<int>(cy - sz * 1.1f), static_cast<int>(sz * 0.6f), static_cast<int>(sz * 0.3f), Color{176, 170, 150, 255});
+        } else if (d.type == "seed") {
+            DrawLineEx({cx, cy + sz * 0.8f}, {cx, cy - sz * 0.3f}, 2.2f, Color{112, 140, 80, 255});
+            DrawCircle(static_cast<int>(cx - sz * 0.5f), static_cast<int>(cy - sz * 0.4f), sz * 0.45f, Color{128, 156, 90, 255});
+            DrawCircle(static_cast<int>(cx + sz * 0.5f), static_cast<int>(cy - sz * 0.4f), sz * 0.45f, Color{128, 156, 90, 255});
+        } else if (d.type == "ammo") {
+            for (int i = -1; i <= 1; ++i) {
+                DrawRectangleRounded({cx + i * sz * 0.55f - sz * 0.2f, cy - sz * 0.8f, sz * 0.4f, sz * 1.5f}, 0.4f, 4, Color{196, 154, 74, 255});
+            }
+        } else {
+            DrawRectangleRounded({cx - sz * 0.85f, cy - sz * 0.75f, sz * 1.7f, sz * 1.5f}, 0.15f, 4, Color{132, 104, 68, 255});
+            DrawRectangleLinesEx({cx - sz * 0.85f, cy - sz * 0.75f, sz * 1.7f, sz * 1.5f}, 1.5f, Color{60, 46, 30, 200});
+        }
+    }
+
+    void drawMinimap(Game& game, Renderer& r, float x, float y, float size, float s) {
+        panelTextured(r, {x, y, size, size}, Color{18, 17, 14, 225}, Color{168, 146, 112, 85});
+        int tiles = static_cast<int>(World::WORLD_W / World::TILE);
+        int step = 4;
+        int cols = (tiles + step - 1) / step;
+        float inner = size - 8.0f * s;
+        float cell = inner / static_cast<float>(cols);
+        for (int row = 0, ty = 0; ty < tiles; ty += step, ++row) {
+            for (int col = 0, tx = 0; tx < tiles; tx += step, ++col) {
+                double cx = tx * World::TILE + World::TILE * step / 2.0;
+                double cy = ty * World::TILE + World::TILE * step / 2.0;
+                std::string tid = game.world.terrainAt(cx, cy, game.data);
+                Color c = WorldView::hexColor(game.data.terrains.count(tid) ? game.data.terrains.at(tid).color : "#555555");
+                c.a = 175;
+                DrawRectangle(static_cast<int>(x + 4.0f * s + col * cell), static_cast<int>(y + 4.0f * s + row * cell),
+                              static_cast<int>(cell) + 1, static_cast<int>(cell) + 1, c);
+            }
+        }
+        for (const auto& [id, loc] : game.world.locations) {
+            if (!game.world.discovered.count(id)) continue;
+            float lx = x + 4.0f * s + static_cast<float>(loc.x * World::LOC_SCALE / World::WORLD_W) * inner;
+            float ly = y + 4.0f * s + static_cast<float>(loc.y * World::LOC_SCALE / World::WORLD_H) * inner;
+            Color c = id == "starting_area" ? Renderer::kGood : (id == "research_lab" ? Renderer::kDanger : Renderer::kAccent2);
+            DrawCircle(static_cast<int>(lx), static_cast<int>(ly), 2.2f * s, c);
+        }
+        for (const auto& e : game.enemies.enemies) {
+            if (!e.aggro) continue;
+            float ex = x + 4.0f * s + static_cast<float>(e.x / World::WORLD_W) * inner;
+            float ey = y + 4.0f * s + static_cast<float>(e.y / World::WORLD_H) * inner;
+            DrawCircle(static_cast<int>(ex), static_cast<int>(ey), 1.7f * s, Renderer::kDanger);
+        }
+        float px = x + 4.0f * s + static_cast<float>(game.player.x / World::WORLD_W) * inner;
+        float py = y + 4.0f * s + static_cast<float>(game.player.y / World::WORLD_H) * inner;
+        DrawCircle(static_cast<int>(px), static_cast<int>(py), 3.0f * s, Color{240, 232, 214, 255});
+        DrawCircleLines(static_cast<int>(px), static_cast<int>(py), 4.8f * s, Renderer::kAccent2);
+        auto comp = game.questCompass();
+        if (comp.valid) {
+            float qx = x + 4.0f * s + static_cast<float>(comp.x / World::WORLD_W) * inner;
+            float qy = y + 4.0f * s + static_cast<float>(comp.y / World::WORLD_H) * inner;
+            DrawCircleLines(static_cast<int>(qx), static_cast<int>(qy), 4.0f * s, Renderer::kAccent2);
+        }
+        r.textCentered("N", x + size / 2.0f, y + 5.0f * s, 9.0f * s, Renderer::kMuted);
+    }
+
     // ===== 标题 =====
     void renderTitle(Game& game, Renderer& r, AssetManager& assets, float s) {
-        drawCover(r, assets.texture("title_bg"), {0, 0, r.width, r.height}, Color{235, 235, 235, 255});
-        DrawRectangleGradientV(0, 0, static_cast<int>(r.width), static_cast<int>(r.height), Color{10, 7, 5, 90}, Color{10, 7, 5, 220});
-        DrawRectangleGradientH(0, 0, static_cast<int>(r.width * 0.72f), static_cast<int>(r.height), Color{10, 7, 5, 150}, Color{10, 7, 5, 0});
+        Texture2D* bg = assets.texture("title_bg_v2");
+        if (!bg || bg->id == 0) bg = assets.texture("title_bg");
+        drawCover(r, bg, {0, 0, r.width, r.height}, Color{230, 230, 230, 255});
+        DrawRectangleGradientV(0, 0, static_cast<int>(r.width), static_cast<int>(r.height), Color{10, 9, 7, 45}, Color{10, 9, 7, 195});
+        DrawRectangleGradientH(0, 0, static_cast<int>(r.width * 0.60f), static_cast<int>(r.height), Color{10, 9, 7, 185}, Color{10, 9, 7, 0});
 
-        float left = r.width * 0.08f;
-        float top = r.height * 0.22f;
-        Rectangle badge{left, top - 46.0f * s, 280.0f * s, 30.0f * s};
-        DrawRectangleRounded(badge, 0.5f, 8, Color{20, 14, 9, 170});
-        DrawRectangleRoundedLinesEx(badge, 0.5f, 8, 1.0f, Color{255, 180, 94, 120});
-        r.textCentered("v2.0.0 · 俯视角 2D 全新重制", badge.x + badge.width / 2, badge.y + 6.0f * s, 13.0f * s, Renderer::kAccent2);
+        float left = r.width * 0.075f;
+        float top = r.height * 0.19f;
+        r.text("末日生存者", left + 3.0f * s, top + 3.0f * s, 76.0f * s, Color{0, 0, 0, 150});
+        r.text("末日生存者", left, top, 76.0f * s, Color{232, 222, 204, 255});
+        r.text("红色黎明之后，活下去。", left + 3.0f * s, top + 94.0f * s, 19.0f * s, Color{198, 186, 164, 230});
+        DrawRectangle(static_cast<int>(left), static_cast<int>(top + 130.0f * s), static_cast<int>(92.0f * s), 2, Color{201, 154, 74, 200});
 
-        r.text("末日生存者", left, top, 78.0f * s, Color{244, 234, 216, 255});
-        r.text("红色黎明之后，活下去。", left + 4.0f, top + 96.0f * s, 20.0f * s, Color{213, 196, 171, 255});
+        float by = top + 154.0f * s;
+        float bw = 250.0f * s;
+        float bh = 40.0f * s;
+        float gap = 8.0f * s;
+        auto menuBtn = [&](const std::string& label, bool enabled, bool primary, std::function<void()> fn) {
+            if (btn(r, {left, by, bw, bh}, label, enabled, primary, 17.0f * s)) fn();
+            by += bh + gap;
+        };
+        bool hasAuto = false, hasAny = false;
+        for (const auto& slot : game.saves.list()) {
+            if (slot.exists) hasAny = true;
+            if (slot.slot == "auto" && slot.exists) hasAuto = true;
+        }
+        menuBtn("新游戏", true, true, [&]() { openPanel("newgame"); });
+        menuBtn("继续游戏", hasAuto, false, [&]() { game.load("auto"); });
+        menuBtn("读取存档", hasAny, false, [&]() { openPanel("saves"); });
+        menuBtn("故事书", true, false, [&]() { openPanel("storybook"); });
+        menuBtn("MOD 管理", true, false, [&]() { openPanel("mods"); });
+        menuBtn("设置", true, false, [&]() { openPanel("settings"); });
+        menuBtn("操作说明", true, false, [&]() { openPanel("help"); });
 
-        float by = top + 152.0f * s;
-        float bw = 260.0f * s;
-        float bh = 46.0f * s;
-        float gap = 12.0f * s;
-        if (btn(r, {left, by, bw, bh}, "新游戏", true, true, 19.0f * s)) openPanel("newgame");
-        bool hasSave = false;
-        for (const auto& slot : game.saves.list()) if (slot.exists) hasSave = true;
-        if (btn(r, {left, by + (bh + gap), bw, bh}, hasSave ? "继续游戏" : "继续游戏（无存档）", hasSave, false, 18.0f * s)) openPanel("saves");
-        if (btn(r, {left, by + (bh + gap) * 2, bw, bh}, "故事书", true, false, 18.0f * s)) openPanel("storybook");
-        if (btn(r, {left, by + (bh + gap) * 3, bw, bh}, "MOD 管理", true, false, 18.0f * s)) openPanel("mods");
-        if (btn(r, {left, by + (bh + gap) * 4, bw, bh}, "操作说明", true, false, 18.0f * s)) openPanel("help");
-
-        r.text("C++ 端游独立工程 · 引擎层 / 资源层 / 行为层 · 素材由 Seedream 生成", left, r.height - 34.0f * s, 12.0f * s, Color{232, 223, 208, 140});
+        r.text("v2.0.0", left, r.height - 32.0f * s, 12.0f * s, Color{220, 210, 190, 150});
     }
 
     // ===== HUD =====
     void renderHUD(Game& game, Renderer& r, AssetManager& assets, float s, InputSystem& input) {
         const Player& p = game.player;
-        // 顶部状态
-        std::string chip1 = "第 " + std::to_string(game.clock.day()) + " 天 · " + game.clock.season() + " · " + game.clock.format() + " · " + game.clock.phase();
-        std::string chip2 = std::string(World::weatherName(game.weather)) + " · " + std::to_string(game.temperature) + "°C";
-        std::string chip3 = game.world.terrainAt(p.x, p.y, game.data);
-        auto tit = game.data.terrains.find(chip3);
-        std::string terrainName = tit != game.data.terrains.end() ? tit->second.name : chip3;
-        float cx = r.width / 2.0f;
-        float cy = 12.0f * s;
-        drawChip(r, cx - 310.0f * s, cy, chip1, s);
-        drawChip(r, cx - 60.0f * s, cy, chip2, s);
-        drawChip(r, cx + 150.0f * s, cy, terrainName, s);
+        // 顶部信息条
+        std::string terrainId = game.world.terrainAt(p.x, p.y, game.data);
+        std::string terrainName = game.data.terrains.count(terrainId) ? game.data.terrains.at(terrainId).name : terrainId;
+        std::string info = "第 " + std::to_string(game.clock.day()) + " 天 · " + game.clock.season() + " · " + game.clock.format() + " " + game.clock.phase()
+                         + "   |   " + World::weatherName(game.weather) + " " + std::to_string(game.temperature) + "°C   |   " + terrainName;
+        float infoW = r.textWidth(info, 13.0f * s) + 34.0f * s;
+        DrawRectangleRounded({r.width / 2.0f - infoW / 2.0f, 10.0f * s, infoW, 28.0f * s}, 0.25f, 5, Color{17, 16, 14, 175});
+        r.textCentered(info, r.width / 2.0f, 17.0f * s, 13.0f * s, Renderer::kText);
 
         // 左上状态卡
-        Rectangle card{14.0f * s, 52.0f * s, 320.0f * s, 158.0f * s};
-        r.panel(card);
+        Rectangle card{14.0f * s, 48.0f * s, 320.0f * s, 152.0f * s};
+        panelTextured(r, card, Color{20, 18, 15, 238}, Color{168, 146, 112, 80});
         Texture2D* portrait = assets.texture("player_portrait");
-        Rectangle pr{card.x + 10.0f * s, card.y + 10.0f * s, 68.0f * s, 68.0f * s};
+        Rectangle pr{card.x + 10.0f * s, card.y + 10.0f * s, 64.0f * s, 64.0f * s};
         if (portrait && portrait->id != 0) drawCover(r, portrait, pr);
         else DrawRectangleRec(pr, Color{50, 40, 30, 255});
-        DrawRectangleLinesEx(pr, 1.0f, Renderer::kBorder);
+        DrawRectangleLinesEx(pr, 1.0f, Color{168, 146, 112, 110});
         float vx = pr.x + pr.width + 10.0f * s;
         r.text(p.name, vx, card.y + 10.0f * s, 15.0f * s, Renderer::kText);
         r.textRight("Lv." + std::to_string(p.level), card.x + card.width - 12.0f * s, card.y + 10.0f * s, 14.0f * s, Renderer::kAccent2);
-        float barX = card.x + 96.0f * s;
-        float barW = card.width - 96.0f * s - 58.0f * s;
+        float barX = card.x + 92.0f * s;
+        float barW = card.width - 92.0f * s - 56.0f * s;
         float barY = card.y + 34.0f * s;
         struct Row { const char* label; double v; double max; Color c; };
         Row rows[] = {
-            {"生命", p.hp, p.maxHp, Color{255, 107, 92, 255}},
-            {"体力", p.stamina, p.maxStamina, Color{255, 224, 102, 255}},
-            {"精神", p.mental, p.maxMental, Color{124, 199, 232, 255}},
-            {"疲劳", p.fatigue, p.maxFatigue, Color{224, 154, 74, 255}},
-            {"辐射", p.radiation, p.maxRadiation, Color{164, 224, 90, 255}},
+            {"生命", p.hp, p.maxHp, Color{176, 82, 64, 255}},
+            {"体力", p.stamina, p.maxStamina, Color{201, 162, 74, 255}},
+            {"精神", p.mental, p.maxMental, Color{116, 148, 160, 255}},
+            {"疲劳", p.fatigue, p.maxFatigue, Color{164, 118, 70, 255}},
+            {"辐射", p.radiation, p.maxRadiation, Color{134, 154, 92, 255}},
         };
         for (int i = 0; i < 5; ++i) {
             float y = barY + i * 19.0f * s;
             r.text(rows[i].label, barX, y - 2.0f * s, 11.0f * s, Renderer::kMuted);
-            r.bar({barX + 34.0f * s, y + 3.0f * s, barW, 8.0f * s}, static_cast<float>(rows[i].v / std::max(1.0, rows[i].max)), rows[i].c);
+            r.bar({barX + 34.0f * s, y + 3.0f * s, barW, 7.0f * s}, static_cast<float>(rows[i].v / std::max(1.0, rows[i].max)), rows[i].c);
             r.textRight(std::to_string(static_cast<int>(rows[i].v)), card.x + card.width - 12.0f * s, y - 2.0f * s, 10.0f * s, Renderer::kMuted);
         }
-        // 经验 / 金币
         float exY = card.y + card.height - 22.0f * s;
         r.text("经验", card.x + 12.0f * s, exY, 11.0f * s, Renderer::kMuted);
-        r.bar({card.x + 46.0f * s, exY + 4.0f * s, 120.0f * s, 6.0f * s}, static_cast<float>(p.xp) / std::max(1, p.xpNext), Color{199, 155, 255, 255});
+        r.bar({card.x + 46.0f * s, exY + 4.0f * s, 120.0f * s, 6.0f * s}, static_cast<float>(p.xp) / std::max(1, p.xpNext), Color{146, 132, 166, 255});
         r.text(std::to_string(p.xp) + "/" + std::to_string(p.xpNext), card.x + 172.0f * s, exY, 10.0f * s, Renderer::kMuted);
         r.textRight("金币 " + std::to_string(p.money), card.x + card.width - 12.0f * s, exY, 11.0f * s, Renderer::kAccent2);
 
-        // 右上任务追踪
-        Rectangle qcard{r.width - 284.0f * s, 52.0f * s, 270.0f * s, 150.0f * s};
-        r.panel(qcard);
-        r.text("当前任务", qcard.x + 12.0f * s, qcard.y + 10.0f * s, 13.0f * s, Renderer::kAccent2);
-        float qy = qcard.y + 32.0f * s;
+        // 右上小地图 + 任务追踪
+        float rightX = r.width - 14.0f * s;
+        float nextY = 48.0f * s;
+        if (game.config.minimap) {
+            float mapSize = 148.0f * s;
+            drawMinimap(game, r, rightX - mapSize, nextY, mapSize, s);
+            nextY += mapSize + 8.0f * s;
+        }
+        Rectangle qcard{rightX - 250.0f * s, nextY, 250.0f * s, 126.0f * s};
+        panelTextured(r, qcard, Color{20, 18, 15, 225}, Color{168, 146, 112, 75});
+        r.text("任务", qcard.x + 12.0f * s, qcard.y + 8.0f * s, 12.0f * s, Renderer::kAccent2);
+        float qy = qcard.y + 28.0f * s;
         int shown = 0;
         for (const auto& [id, q] : game.data.quests) {
             const auto& st = game.quests.states[id];
             if (st.status == "locked" || st.status == "claimed") continue;
             std::string title = q.name + (st.status == "ready" ? " · 可领取" : "");
-            r.text(r.wrap(title, qcard.width - 24.0f * s, 12.0f * s).empty() ? title : r.wrap(title, qcard.width - 24.0f * s, 12.0f * s)[0], qcard.x + 12.0f * s, qy, 12.0f * s, st.status == "ready" ? Renderer::kGood : Renderer::kText);
+            auto tl = r.wrap(title, qcard.width - 24.0f * s, 12.0f * s);
+            r.text(tl.empty() ? title : tl[0], qcard.x + 12.0f * s, qy, 12.0f * s, st.status == "ready" ? Renderer::kGood : Renderer::kText);
             qy += 16.0f * s;
             for (const auto& o : q.objectives) {
                 int cur = game.quests.progress(id, o.id);
@@ -316,17 +440,12 @@ public:
                 for (const auto& l : lines) {
                     r.text(l, qcard.x + 18.0f * s, qy, 11.0f * s, Renderer::kMuted);
                     qy += 14.0f * s;
+                    if (qy > qcard.y + qcard.height - 10.0f * s) break;
                 }
             }
-            qy += 4.0f * s;
-            if (++shown >= 2 || qy > qcard.y + qcard.height - 14.0f * s) break;
+            qy += 3.0f * s;
+            if (++shown >= 2 || qy > qcard.y + qcard.height - 12.0f * s) break;
         }
-
-        // 武器与弹药
-        std::string winfo = "武器：" + game.weaponInfo();
-        float ww = r.textWidth(winfo, 13.0f * s) + 22.0f * s;
-        DrawRectangleRounded({r.width / 2.0f - ww / 2.0f, r.height - 86.0f * s, ww, 26.0f * s}, 0.4f, 6, Color{20, 16, 12, 220});
-        r.textCentered(winfo, r.width / 2.0f, r.height - 81.0f * s, 13.0f * s, Renderer::kAccent2);
 
         // 首领血条
         const EnemyInstance* boss = nullptr;
@@ -336,10 +455,10 @@ public:
         if (boss) {
             float bw2 = 360.0f * s;
             float bx2 = r.width / 2.0f - bw2 / 2.0f;
-            float by2 = 48.0f * s;
-            DrawRectangleRounded({bx2 - 10.0f * s, by2 - 4.0f * s, bw2 + 20.0f * s, 34.0f * s}, 0.25f, 6, Color{20, 12, 10, 230});
-            r.textCentered(boss->name + "  Lv." + std::to_string(boss->level) + "  阶段 " + std::to_string(boss->phase), r.width / 2.0f, by2 - 1.0f * s, 13.0f * s, Color{255, 180, 160, 255});
-            r.bar({bx2, by2 + 19.0f * s, bw2, 7.0f * s}, static_cast<float>(boss->hp / std::max(1.0, boss->maxHp)), Color{255, 90, 60, 255});
+            float by2 = 46.0f * s;
+            DrawRectangleRounded({bx2 - 10.0f * s, by2 - 4.0f * s, bw2 + 20.0f * s, 32.0f * s}, 0.18f, 5, Color{17, 12, 10, 230});
+            r.textCentered(boss->name + "  Lv." + std::to_string(boss->level) + "  阶段 " + std::to_string(boss->phase), r.width / 2.0f, by2 - 1.0f * s, 13.0f * s, Color{230, 196, 170, 255});
+            r.bar({bx2, by2 + 19.0f * s, bw2, 6.0f * s}, static_cast<float>(boss->hp / std::max(1.0, boss->maxHp)), Color{170, 66, 48, 255});
         }
 
         // 任务指引文字
@@ -347,46 +466,55 @@ public:
         if (comp.valid) {
             double dist = std::hypot(comp.x - p.x, comp.y - p.y) / World::TILE;
             std::string txt = "目标：" + comp.label + " · 距离 " + std::to_string(static_cast<int>(dist)) + " 格";
-            float cw2 = r.textWidth(txt, 13.0f * s) + 24.0f * s;
-            DrawRectangleRounded({r.width / 2.0f - cw2 / 2.0f, 88.0f * s, cw2, 26.0f * s}, 0.5f, 6, Color{20, 16, 12, 215});
-            r.textCentered(txt, r.width / 2.0f, 93.0f * s, 13.0f * s, Color{255, 224, 150, 255});
+            float cw2 = r.textWidth(txt, 12.0f * s) + 22.0f * s;
+            DrawRectangleRounded({r.width / 2.0f - cw2 / 2.0f, 86.0f * s, cw2, 24.0f * s}, 0.25f, 5, Color{20, 18, 15, 190});
+            r.textCentered(txt, r.width / 2.0f, 91.0f * s, 12.0f * s, Color{214, 186, 128, 255});
         }
 
-        // 快捷物品栏（1-4）
-        float qsW = 78.0f * s, qsH = 30.0f * s, qsGap = 6.0f * s;
-        float qsTotal = (qsW + qsGap) * 4.0f - qsGap;
+        // 武器信息 + 快捷物品栏（方格）
+        r.textCentered(game.weaponInfo(), r.width / 2.0f, r.height - 128.0f * s, 12.0f * s, Renderer::kMuted);
+        float slotSize = 44.0f * s, slotGap = 6.0f * s;
+        float qsTotal = (slotSize + slotGap) * 4.0f - slotGap;
         float qsX = r.width / 2.0f - qsTotal / 2.0f;
-        float qsY = r.height - 120.0f * s;
+        float qsY = r.height - 102.0f * s;
+        Vector2 mouse = GetMousePosition();
         for (int i = 0; i < 4; ++i) {
-            std::string qlabel = std::to_string(i + 1) + " " + game.quickSlotLabel(i);
-            if (btn(r, {qsX + i * (qsW + qsGap), qsY, qsW, qsH}, qlabel, true, false, 12.0f * s)) game.quickUse(i);
+            Rectangle slot{qsX + i * (slotSize + slotGap), qsY, slotSize, slotSize};
+            std::string itemId = game.quickSlotItem(i);
+            bool hover = inClip(mouse) && CheckCollisionPointRec(mouse, slot);
+            DrawRectangleRounded(slot, 0.12f, 4, hover ? Color{40, 36, 30, 245} : Color{20, 18, 15, 235});
+            DrawRectangleRoundedLinesEx(slot, 0.12f, 4, 1.0f, itemId.empty() ? Renderer::kBorder : Color{201, 154, 74, 130});
+            r.text(std::to_string(i + 1), slot.x + 4.0f * s, slot.y + 2.0f * s, 9.0f * s, Renderer::kMuted);
+            if (!itemId.empty()) {
+                drawItemIcon(r, itemId, slot);
+                int cnt = p.countItem(itemId);
+                if (cnt > 1) r.textRight(std::to_string(cnt), slot.x + slot.width - 4.0f * s, slot.y + slot.height - 13.0f * s, 10.0f * s, Renderer::kText);
+            }
+            if (hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                clickConsumed = true;
+                game.quickUse(i);
+            }
         }
 
-        // 底部快捷栏
+        // 底部功能栏（含设置）
         struct HB { const char* label; const char* panel; };
-        HB hb[] = {{"背包 Tab", "inventory"}, {"制作 C", "crafting"}, {"任务 Q", "quests"}, {"故事书 B", "storybook"}, {"地图 M", "map"}, {"农田", "farm"}, {"菜单 Esc", "menu"}};
-        float totalW = 0.0f;
-        float bw = 92.0f * s, bh = 34.0f * s, gap = 8.0f * s;
-        totalW = (bw + gap) * 7.0f - gap;
+        HB hb[] = {{"背包", "inventory"}, {"制作", "crafting"}, {"任务", "quests"}, {"故事", "storybook"},
+                   {"地图", "map"}, {"农田", "farm"}, {"设置", "settings"}, {"菜单", "menu"}};
+        float bw = 78.0f * s, bh = 30.0f * s, gap = 6.0f * s;
+        float totalW = (bw + gap) * 8.0f - gap;
         float bx = (r.width - totalW) / 2.0f;
-        float by = r.height - 52.0f * s;
-        for (int i = 0; i < 7; ++i) {
+        float by = r.height - 48.0f * s;
+        for (int i = 0; i < 8; ++i) {
             if (btn(r, {bx + i * (bw + gap), by, bw, bh}, hb[i].label, true, false, 13.0f * s)) {
                 if (std::string(hb[i].panel) == "menu") shopOpen = false;
                 openPanel(hb[i].panel);
             }
         }
-        r.textCentered("WASD 移动 · 左键行走 · 右键/空格 攻击 · Ctrl 闪避 · R 换武器 · E 互动 · F 恢复 · 1-4 快捷物品 · Tab 背包 · C 制作 · Q 任务 · B 故事书 · M 地图 · Esc 菜单", r.width / 2.0f, r.height - 16.0f * s, 11.0f * s, Renderer::kMuted);
-        r.text("FPS: " + std::to_string(static_cast<int>(GetFPS())), r.width - 80.0f * s, 12.0f * s, 11.0f * s, Color{168, 154, 134, 160});
+        r.textCentered("WASD 移动 · 右键/空格 攻击 · Ctrl 闪避 · R 换武器 · E 互动 · F 恢复 · Tab 背包 · Esc 菜单", r.width / 2.0f, r.height - 15.0f * s, 11.0f * s, Color{140, 132, 116, 190});
+        if (game.config.showFps) {
+            r.text("FPS " + std::to_string(static_cast<int>(GetFPS())), r.width - 74.0f * s, 14.0f * s, 11.0f * s, Color{150, 141, 124, 200});
+        }
         (void)input;
-    }
-
-    void drawChip(Renderer& r, float x, float y, const std::string& text, float s) {
-        float w = r.textWidth(text, 13.0f * s) + 24.0f * s;
-        Rectangle rr{x, y, w, 28.0f * s};
-        DrawRectangleRounded(rr, 0.5f, 8, Color{24, 19, 14, 235});
-        DrawRectangleRoundedLinesEx(rr, 0.5f, 8, 1.0f, Renderer::kBorder);
-        r.textCentered(text, x + w / 2.0f, y + 6.0f * s, 13.0f * s, Renderer::kText);
     }
 
     void renderToasts(Game& game, Renderer& r, float s) {
@@ -424,10 +552,10 @@ public:
         float mw = std::min(980.0f * s, r.width - 40.0f);
         float mh = std::min(660.0f * s, r.height - 40.0f);
         Rectangle modal{r.width / 2.0f - mw / 2.0f, r.height / 2.0f - mh / 2.0f, mw, mh};
-        DrawRectangleRounded(modal, 0.03f, 8, Color{32, 24, 17, 252});
-        DrawRectangleRoundedLinesEx(modal, 0.03f, 8, 1.5f, Renderer::kBorder);
+        panelTextured(r, modal, Color{26, 23, 19, 252}, Color{168, 146, 112, 100});
         bodyRect = {modal.x + 20.0f, modal.y + 58.0f, modal.width - 40.0f, modal.height - 76.0f};
-        r.text(panelTitle(activePanel), modal.x + 22.0f, modal.y + 16.0f, 22.0f * s, Renderer::kAccent2);
+        r.text(panelTitle(activePanel), modal.x + 22.0f, modal.y + 15.0f, 21.0f * s, Renderer::kText);
+        DrawRectangle(static_cast<int>(modal.x + 22.0f), static_cast<int>(modal.y + 48.0f), static_cast<int>(46.0f * s), 2, Color{201, 154, 74, 200});
         Rectangle closeBtn{modal.x + modal.width - 50.0f, modal.y + 12.0f, 34.0f, 34.0f};
         if (btn(r, closeBtn, "×", true, false, 24.0f * s)) { closePanel(); return; }
         DrawRectangle(static_cast<int>(modal.x + 20.0f), static_cast<int>(modal.y + 54.0f), static_cast<int>(modal.width - 40.0f), 1, Renderer::kBorder);
@@ -451,6 +579,7 @@ public:
         else if (activePanel == "farm") panelFarm(game, r, s, x, y, w);
         else if (activePanel == "menu") panelMenu(game, r, s, x, y, w);
         else if (activePanel == "help") panelHelp(game, r, s, x, y, w);
+        else if (activePanel == "settings") panelSettings(game, r, s, x, y, w);
         EndScissorMode();
         activeClip = {0, 0, 0, 0};
         // 滚轮越界修正（简单估算：内容底部留白）
@@ -469,6 +598,7 @@ public:
         if (id == "farm") return "农田管理";
         if (id == "menu") return "游戏菜单";
         if (id == "help") return "操作说明";
+        if (id == "settings") return "设置";
         return id;
     }
 
@@ -617,9 +747,9 @@ public:
             Rectangle card{x, iy, leftW, 70.0f * s};
             r.panel(card, Color{20, 16, 12, 150});
             Rectangle glyph{x + 8.0f * s, iy + 12.0f * s, 44.0f * s, 44.0f * s};
-            DrawRectangleRounded(glyph, 0.2f, 5, Color{61, 47, 32, 255});
-            DrawRectangleRoundedLinesEx(glyph, 0.2f, 5, 1.0f, Renderer::kBorder);
-            r.textCentered(item.name.substr(0, 3), glyph.x + glyph.width / 2, glyph.y + 12.0f * s, 15.0f * s, Renderer::kAccent2);
+            DrawRectangleRounded(glyph, 0.14f, 5, Color{36, 32, 27, 255});
+            DrawRectangleRoundedLinesEx(glyph, 0.14f, 5, 1.0f, Renderer::kBorder);
+            drawItemIcon(r, e.id, glyph);
             r.text(item.name + " ×" + std::to_string(e.count), x + 62.0f * s, iy + 8.0f * s, 14.0f * s, Renderer::kText);
             r.text(item.type + " · 重量 " + std::to_string(static_cast<int>(item.weight * 10) / 10.0) + " · " + item.description, x + 62.0f * s, iy + 30.0f * s, 11.0f * s, Renderer::kMuted);
             float ax = x + leftW - 150.0f * s;
@@ -934,16 +1064,96 @@ public:
         }
     }
 
+    void toggleRow(Game& game, Renderer& r, float s, float x, float y, float w, const std::string& label, bool value, const std::function<void()>& toggle) {
+        r.text(label, x, y + 6.0f * s, 13.0f * s, Renderer::kText);
+        Rectangle br{x + w - 68.0f * s, y, 60.0f * s, 28.0f * s};
+        if (btn(r, br, value ? "开启" : "关闭", true, value, 12.0f * s)) toggle();
+    }
+
+    float stepperSetting(Game& game, Renderer& r, float s, float x, float y, float w, const std::string& label, int value, int minV, int maxV, int step, const std::string& suffix, const std::function<void(int)>& set) {
+        float rowH = 30.0f * s;
+        r.text(label, x, y + 7.0f * s, 13.0f * s, Renderer::kText);
+        Rectangle minus{x + w - 148.0f * s, y, 28.0f * s, rowH};
+        Rectangle plus{x + w - 30.0f * s, y, 30.0f * s, rowH};
+        if (btn(r, minus, "-", value > minV, false, 16.0f * s)) set(std::max(minV, value - step));
+        if (btn(r, plus, "+", value < maxV, false, 16.0f * s)) set(std::min(maxV, value + step));
+        r.textRight(std::to_string(value) + suffix, plus.x - 8.0f * s, y + 7.0f * s, 13.0f * s, Renderer::kAccent2);
+        return y + rowH + 6.0f * s;
+    }
+
+    void panelSettings(Game& game, Renderer& r, float s, float x, float y, float w) {
+        float colW = (w - 34.0f * s) / 2.0f;
+        float lx = x;
+        float rx = x + colW + 34.0f * s;
+        float ly = y + 2.0f * s;
+        float ry = y + 2.0f * s;
+        GameSettings& cfg = game.config;
+
+        r.text("游戏", lx, ly, 14.0f * s, Renderer::kAccent2);
+        r.text("画面与音频", rx, ry, 14.0f * s, Renderer::kAccent2);
+        ly += 28.0f * s;
+        ry += 28.0f * s;
+
+        // 难度
+        r.text("难度", lx, ly + 6.0f * s, 13.0f * s, Renderer::kText);
+        const char* dLabels[] = {"轻松", "标准", "硬核"};
+        const char* dVals[] = {"easy", "normal", "hard"};
+        for (int i = 0; i < 3; ++i) {
+            bool active = cfg.difficulty == dVals[i];
+            if (btn(r, {lx + colW - 210.0f * s + i * 72.0f * s, ly, 66.0f * s, 28.0f * s}, dLabels[i], true, active, 12.0f * s)) {
+                cfg.difficulty = dVals[i];
+                game.saveSettings();
+            }
+        }
+        ly += 38.0f * s;
+        ly = stepperSetting(game, r, s, lx, ly, colW, "自动存档", cfg.autosaveInterval, 10, 120, 5, "秒", [&](int v) { cfg.autosaveInterval = v; game.saveSettings(); });
+        toggleRow(game, r, s, lx, ly, colW, "屏幕震动", cfg.screenShake, [&]() { cfg.screenShake = !cfg.screenShake; game.saveSettings(); }); ly += 34.0f * s;
+        toggleRow(game, r, s, lx, ly, colW, "伤害数字", cfg.damageNumbers, [&]() { cfg.damageNumbers = !cfg.damageNumbers; game.saveSettings(); }); ly += 34.0f * s;
+        toggleRow(game, r, s, lx, ly, colW, "目标锁定", cfg.targetLock, [&]() { cfg.targetLock = !cfg.targetLock; game.saveSettings(); }); ly += 34.0f * s;
+        toggleRow(game, r, s, lx, ly, colW, "小地图", cfg.minimap, [&]() { cfg.minimap = !cfg.minimap; game.saveSettings(); }); ly += 34.0f * s;
+        toggleRow(game, r, s, lx, ly, colW, "显示帧率", cfg.showFps, [&]() { cfg.showFps = !cfg.showFps; game.saveSettings(); }); ly += 34.0f * s;
+        toggleRow(game, r, s, lx, ly, colW, "震动反馈", cfg.vibration, [&]() { cfg.vibration = !cfg.vibration; game.saveSettings(); }); ly += 34.0f * s;
+
+        // 右列
+        ry = stepperSetting(game, r, s, rx, ry, colW, "亮度", cfg.brightness, 70, 130, 5, "", [&](int v) { cfg.brightness = v; game.saveSettings(); });
+        ry = stepperSetting(game, r, s, rx, ry, colW, "界面缩放", cfg.uiScale, 85, 120, 5, "%", [&](int v) { cfg.uiScale = v; game.saveSettings(); });
+        r.text("粒子密度", rx, ry + 6.0f * s, 13.0f * s, Renderer::kText);
+        const char* pLabels[] = {"低", "中", "高"};
+        const char* pVals[] = {"low", "medium", "high"};
+        for (int i = 0; i < 3; ++i) {
+            bool active = cfg.particleDensity == pVals[i];
+            if (btn(r, {rx + colW - 210.0f * s + i * 72.0f * s, ry, 66.0f * s, 28.0f * s}, pLabels[i], true, active, 12.0f * s)) {
+                cfg.particleDensity = pVals[i];
+                game.saveSettings();
+            }
+        }
+        ry += 38.0f * s;
+        toggleRow(game, r, s, rx, ry, colW, "全屏", cfg.fullscreen, [&]() { cfg.fullscreen = !cfg.fullscreen; game.saveSettings(); }); ry += 34.0f * s;
+        ry = stepperSetting(game, r, s, rx, ry, colW, "主音量", cfg.masterVolume, 0, 100, 5, "", [&](int v) { cfg.masterVolume = v; game.saveSettings(); });
+        ry = stepperSetting(game, r, s, rx, ry, colW, "音效音量", cfg.sfxVolume, 0, 100, 5, "", [&](int v) { cfg.sfxVolume = v; game.saveSettings(); });
+        ry = stepperSetting(game, r, s, rx, ry, colW, "音乐音量", cfg.musicVolume, 0, 100, 5, "", [&](int v) { cfg.musicVolume = v; game.saveSettings(); });
+
+        float bottom = std::max(ly, ry) + 10.0f * s;
+        if (btn(r, {lx, bottom, 150.0f * s, 36.0f * s}, "恢复默认", true, false, 13.0f * s)) {
+            cfg.reset();
+            game.saveSettings();
+        }
+        if (btn(r, {x + w - 170.0f * s, bottom, 170.0f * s, 36.0f * s}, "保存并返回", true, true, 14.0f * s)) {
+            game.saveSettings();
+            closePanel();
+        }
+    }
+
     void panelMenu(Game& game, Renderer& r, float s, float x, float y, float w) {
-        float half = w * 0.46f;
-        r.panel({x, y, half, 270.0f * s}, Color{20, 16, 12, 150});
+        float half = w * 0.44f;
+        panelTextured(r, {x, y, half, 286.0f * s}, Color{18, 16, 13, 190}, Color{168, 146, 112, 70});
         float ly = y + 12.0f * s;
         r.text("当前进度", x + 12.0f * s, ly, 14.0f * s, Renderer::kAccent2);
         ly += 26.0f * s;
         auto kv = [&](const std::string& k, const std::string& v) {
             r.text(k, x + 12.0f * s, ly, 12.0f * s, Renderer::kMuted);
             r.textRight(v, x + half - 12.0f * s, ly, 12.0f * s, Renderer::kText);
-            ly += 20.0f * s;
+            ly += 21.0f * s;
         };
         const StoryDef* active = game.story.active();
         kv("幸存者", game.player.name + " · Lv." + std::to_string(game.player.level));
@@ -951,14 +1161,14 @@ public:
         kv("天气", std::string(World::weatherName(game.weather)) + " · " + std::to_string(game.temperature) + "°C");
         kv("世界种子", game.world.seedText);
         kv("当前剧情", active ? active->title : "无");
-        kv("音效", game.settings["audio"] ? "开启" : "关闭");
+        kv("难度", game.config.difficulty == "easy" ? "轻松" : (game.config.difficulty == "hard" ? "硬核" : "标准"));
         kv("已击败敌人", std::to_string(game.player.stats.count("kills") ? game.player.stats.at("kills") : 0));
 
-        float bx = x + half + 20.0f * s;
-        float bw = w - half - 20.0f * s;
+        float bx = x + half + 22.0f * s;
+        float bw = w - half - 22.0f * s;
         float by = y;
-        float bh = 36.0f * s;
-        float gap = 8.0f * s;
+        float bh = 34.0f * s;
+        float gap = 7.0f * s;
         if (btn(r, {bx, by, bw, bh}, "继续游戏", true, true, 14.0f * s)) closePanel();
         by += bh + gap;
         if (btn(r, {bx, by, bw, bh}, "保存到槽位 1", true, false, 13.0f * s)) game.save("1");
@@ -973,9 +1183,7 @@ public:
         by += bh + gap;
         if (btn(r, {bx, by, bw, bh}, "MOD 管理", true, false, 13.0f * s)) { openPanel("mods"); return; }
         by += bh + gap;
-        if (btn(r, {bx, by, bw, bh}, "音效：" + std::string(game.settings["audio"] ? "开" : "关"), true, false, 13.0f * s)) {
-            game.settings["audio"] = !game.settings["audio"];
-        }
+        if (btn(r, {bx, by, bw, bh}, "设置", true, false, 13.0f * s)) { openPanel("settings"); return; }
         by += bh + gap;
         if (btn(r, {bx, by, bw, bh}, "保存并返回标题", true, false, 13.0f * s)) {
             closePanel();
@@ -986,12 +1194,11 @@ public:
     void panelHelp(Game& game, Renderer& r, float s, float x, float y, float w) {
         (void)game;
         std::string text =
-            "操作：WASD / 方向键移动（Shift 冲刺）；鼠标左键点击地面自动行走；按住右键或空格朝鼠标方向连续攻击（近战弧光 / 远程弹道）；E 互动（采集、搜索补给箱、交谈、探索、农田、工作台/告示板）；Ctrl 翻滚闪避（带无敌帧，消耗体力）；R 切换武器；F 快捷恢复；1-4 快捷物品；Tab/I 背包；C 制作；Q 任务；B 故事书；M 地图；Esc 菜单。\n\n"
-            "战斗：装备近战或远程武器（手枪/霰弹枪/突击步枪/弓，远程消耗弹药）；敌人攻击前有红色前摇与范围预警圈，注意走位躲避；受击后有短暂无敌帧；击败敌人获得经验与掉落，BOSS 分阶段并显示顶部血条。\n\n"
-            "玩法循环：探索地点 → 采集资源 → 制作武器/护甲/药品/弹药 → 击败变异生物与 BOSS → 完成任务领取奖励 → 在世界农田地块种植作物 → 在营地休息保存。\n\n"
-            "世界：每个存档由种子生成独立地图，柏林噪音决定地形、天气、温度与资源；地形与资源来自 v1.9.1 全部内容（90 件物品、22 种敌人、30 个配方、13 个任务、15 个 NPC、9 种地形、11 种作物、11 种野生动物、16 篇官方故事）。\n\n"
-            "特色系统：故事书（官方故事 / 剧情生成器 / 玩家投稿 / MOD 故事）；剧情生成器支持事前生成与实时续写，可调好坏、明暗、丰富度、恐怖元素、适应走向；MOD 为 JSON 数据包，放在 assets/mods/ 导入即用。\n\n"
-            "存档：自动存档 + 3 个手动槽位，JSON 格式与手机端完全一致，可互相拷贝读取。";
+            "操作：WASD / 方向键移动（Shift 冲刺）；鼠标左键点击地面行走；按住右键或空格朝鼠标方向连续攻击；Ctrl 翻滚闪避（消耗体力、带无敌帧）；R 切换武器；E 互动（采集、搜索补给箱、交谈、探索、农田、工作台/告示板）；F 快捷恢复；1-4 快捷物品；Tab/I 背包；C 制作；Q 任务；B 故事书；M 地图；Esc 菜单；F11 全屏。\n\n"
+            "战斗：近战武器弧形攻击；远程武器消耗弹药；敌人攻击前有前摇与范围预警圈；击败敌人掉落地面拾取物，靠近自动拾取；BOSS 分三阶段。\n\n"
+            "生存：探索地点、搜索补给箱、采集资源、制作装备与药品、在营地工作台制作、告示板查看任务、世界农田种植作物、在营地休息保存。\n\n"
+            "设置：可在标题或游戏内「设置」调整难度、自动存档间隔、屏幕震动、伤害数字、目标锁定、小地图、帧率、亮度、界面缩放、粒子密度、全屏与音量。\n\n"
+            "存档：自动存档 + 3 个手动槽位；存档为 JSON 格式，与手机端互通。";
         r.drawWrapped(text, x, y, w - 20.0f * s, 13.0f * s, Renderer::kText, 22.0f * s);
     }
 

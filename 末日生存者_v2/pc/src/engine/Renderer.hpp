@@ -19,18 +19,18 @@ public:
     float zoom = 1.0f;
 
     // 配色（废土风格）
-    static constexpr Color kBg{18, 15, 12, 255};
-    static constexpr Color kPanel{24, 19, 14, 235};
-    static constexpr Color kPanel2{38, 30, 22, 245};
-    static constexpr Color kBorder{196, 154, 98, 90};
-    static constexpr Color kText{232, 223, 208, 255};
-    static constexpr Color kMuted{168, 154, 134, 255};
-    static constexpr Color kAccent{224, 138, 60, 255};
-    static constexpr Color kAccent2{255, 180, 94, 255};
-    static constexpr Color kGood{125, 255, 176, 255};
-    static constexpr Color kDanger{255, 107, 92, 255};
-    static constexpr Color kInfo{124, 199, 232, 255};
-    static constexpr Color kStory{217, 179, 255, 255};
+    static constexpr Color kBg{17, 16, 14, 255};
+    static constexpr Color kPanel{22, 20, 17, 240};
+    static constexpr Color kPanel2{36, 32, 26, 248};
+    static constexpr Color kBorder{168, 146, 112, 85};
+    static constexpr Color kText{222, 214, 198, 255};
+    static constexpr Color kMuted{150, 141, 124, 255};
+    static constexpr Color kAccent{156, 90, 50, 255};
+    static constexpr Color kAccent2{201, 154, 74, 255};
+    static constexpr Color kGood{134, 158, 100, 255};
+    static constexpr Color kDanger{176, 70, 54, 255};
+    static constexpr Color kInfo{116, 146, 156, 255};
+    static constexpr Color kStory{152, 134, 170, 255};
 
     void init(int w, int h) {
         width = static_cast<float>(w);
@@ -188,11 +188,11 @@ public:
     bool button(Rectangle r, const std::string& label, bool enabled = true, bool primary = false, float fontSize = 18.0f) const {
         Vector2 m = GetMousePosition();
         bool hover = enabled && CheckCollisionPointRec(m, r);
-        Color fill = primary ? (hover ? Color{255, 180, 94, 255} : Color{231, 154, 69, 255}) : (hover ? kPanel2 : Color{28, 22, 16, 235});
-        Color border = primary ? Color{255, 200, 130, 255} : (hover ? kAccent : kBorder);
-        Color textColor = primary ? Color{26, 17, 9, 255} : (enabled ? kText : kMuted);
-        DrawRectangleRounded(r, 0.18f, 6, fill);
-        DrawRectangleRoundedLinesEx(r, 0.18f, 6, 1.0f, border);
+        Color fill = primary ? (hover ? Color{176, 104, 58, 250} : Color{148, 86, 48, 245}) : (hover ? kPanel2 : Color{24, 22, 19, 232});
+        Color border = primary ? Color{210, 166, 92, 200} : (hover ? Color{190, 164, 120, 140} : kBorder);
+        Color textColor = primary ? Color{236, 226, 208, 255} : (enabled ? kText : kMuted);
+        DrawRectangleRounded(r, 0.10f, 5, fill);
+        DrawRectangleRoundedLinesEx(r, 0.10f, 5, 1.0f, border);
         float tw = textWidth(label, fontSize);
         text(label, r.x + (r.width - tw) / 2.0f, r.y + (r.height - fontSize) / 2.0f - 1.0f, fontSize, textColor);
         return hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);

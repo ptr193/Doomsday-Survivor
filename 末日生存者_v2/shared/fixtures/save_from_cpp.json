@@ -99,7 +99,7 @@
       "level": 1,
       "name": "阿兔",
       "seed": "cpp-integration",
-      "storyTitle": "灰烬来客"
+      "storyTitle": "荒原尽头"
     },
     "npcMemory": {},
     "player": {
@@ -287,15 +287,28 @@
         "status": "locked"
       }
     },
-    "savedAt": 1797679434,
+    "savedAt": 1797680994,
     "searchedContainers": [],
     "selectedCrop": "rice",
     "settings": {
-      "audio": true,
-      "haptics": true
+      "autosaveInterval": 25,
+      "brightness": 100,
+      "damageNumbers": true,
+      "difficulty": "normal",
+      "fullscreen": false,
+      "masterVolume": 70,
+      "minimap": true,
+      "musicVolume": 50,
+      "particleDensity": "high",
+      "screenShake": true,
+      "sfxVolume": 80,
+      "showFps": false,
+      "targetLock": true,
+      "uiScale": 100,
+      "vibration": true
     },
     "story": {
-      "activeStoryId": "gen_3283092718",
+      "activeStoryId": "gen_1721098983",
       "generated": [
         {
           "author": "剧情生成器",
@@ -307,15 +320,15 @@
             "高潮",
             "结局"
           ],
-          "content": "【开端】\n灾难后的第一天，阳光穿过灰云落在营地帐篷上。幸存者们相信，只要火堆不灭，日子总能继续。\n\n【发展】\n一段断断续续的广播从旧收音机里传出，提到了「黎明守卫」。\n\n【支线】\n一名流浪商人告诉你，最近变异兽的活动范围正在扩大。\n\n【高潮】\n灰烬高地上，辐射结晶在暮色里泛着冷光。你意识到，真相就埋在那片发光的土地下面。\n\n【结局】\n你把找到的资料带回营地。篝火旁，人们第一次露出了笑容。\n\n",
+          "content": "【开端】\n清晨的空气里带着草木味。你醒来时，营地外传来久违的鸟鸣，仿佛旧世界只是做了一场很长的梦。\n\n【发展】\n你在废墟里找到一张被雨水泡烂的地图，上面用红笔圈出了研究所的位置。\n\n【支线】\n一段断断续续的广播从旧收音机里传出，提到了「黎明守卫」。\n\n【高潮】\n你顺着线索找到了研究所入口。门后传来低沉的咆哮，红色的应急灯一闪一灭。\n\n【结局】\n虽然末日没有结束，但营地的灯又亮了一整夜。你相信明天会更好。\n\n",
           "finished": true,
-          "id": "gen_3283092718",
+          "id": "gen_1721098983",
           "paragraphs": [
-            "灾难后的第一天，阳光穿过灰云落在营地帐篷上。幸存者们相信，只要火堆不灭，日子总能继续。",
+            "清晨的空气里带着草木味。你醒来时，营地外传来久违的鸟鸣，仿佛旧世界只是做了一场很长的梦。",
+            "你在废墟里找到一张被雨水泡烂的地图，上面用红笔圈出了研究所的位置。",
             "一段断断续续的广播从旧收音机里传出，提到了「黎明守卫」。",
-            "一名流浪商人告诉你，最近变异兽的活动范围正在扩大。",
-            "灰烬高地上，辐射结晶在暮色里泛着冷光。你意识到，真相就埋在那片发光的土地下面。",
-            "你把找到的资料带回营地。篝火旁，人们第一次露出了笑容。"
+            "你顺着线索找到了研究所入口。门后传来低沉的咆哮，红色的应急灯一闪一灭。",
+            "虽然末日没有结束，但营地的灯又亮了一整夜。你相信明天会更好。"
           ],
           "params": {
             "brightness": 70,
@@ -325,8 +338,8 @@
             "mode": "pre",
             "richness": 60
           },
-          "summary": "灾难后的第一天，阳光穿过灰",
-          "title": "灰烬来客"
+          "summary": "清晨的空气里带着草木味。你",
+          "title": "荒原尽头"
         }
       ],
       "read": [
@@ -358,5 +371,5 @@
       "seed": "cpp-integration"
     }
   },
-  "signature": "11113dea"
+  "signature": "aaef5def"
 }

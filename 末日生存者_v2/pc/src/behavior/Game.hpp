@@ -20,6 +20,7 @@
 #include "Wildlife.hpp"
 #include "Farming.hpp"
 #include "Story.hpp"
+#include "Settings.hpp"
 #include "Perlin.hpp"
 
 // 行为层：游戏总控（不依赖 raylib，可在测试中直接驱动）
@@ -125,7 +126,8 @@ public:
     std::vector<Container> containers;
     int nextContainerId = 1;
     double lastMoveX = 1.0, lastMoveY = 0.0;
-    std::map<std::string, bool> settings{{"audio", true}, {"haptics", true}};
+    GameSettings config;
+    std::function<void(const std::string&)> soundHook;
     uint32_t rng = 1234567;
     std::string assetRoot = "assets";
 
@@ -133,6 +135,7 @@ public:
     void init(const std::string& assets, const std::string& saveDir) {
         assetRoot = assets;
         saves = SaveManager(saveDir);
+        loadSettings();
         baseData.load(assets);
         ensureSyntheticItems(baseData);
         mods.loadFrom(assets);
@@ -144,6 +147,31 @@ public:
         player = Player();
         state = GameState::Title;
         initialized = true;
+    }
+
+    void playSound(const std::string& name) {
+        if (soundHook) soundHook(name);
+    }
+
+    void loadSettings() {
+        try {
+            std::filesystem::path p = saves.dir / "settings.json";
+            if (!std::filesystem::exists(p)) return;
+            std::ifstream in(p);
+            nlohmann::json j;
+            in >> j;
+            config.load(j);
+        } catch (const std::exception&) {
+        }
+    }
+
+    void saveSettings() {
+        try {
+            std::filesystem::create_directories(saves.dir);
+            std::ofstream out(saves.dir / "settings.json", std::ios::binary);
+            out << config.toJson().dump(2);
+        } catch (const std::exception&) {
+        }
     }
 
     static void ensureSyntheticItems(GameData& d) {
@@ -244,6 +272,7 @@ public:
     }
 
     void addFloater(double x, double y, const std::string& text, const std::string& kind) {
+        if (!config.damageNumbers && (kind == "dmg" || kind == "crit" || kind == "hurt")) return;
         floaters.push_back({x, y, text, kind, 0.8, 0.8});
     }
 
@@ -291,7 +320,7 @@ public:
         weather = world.weatherAt(1, 8);
         temperature = world.temperatureAt(1, 8, weather);
         lastWeatherHour = 8;
-        autosaveTimer = 25.0;
+        autosaveTimer = static_cast<double>(config.autosaveInterval);
         playTime = 0.0;
         lastStoryToast.clear();
 
@@ -415,14 +444,14 @@ public:
         }
 
         // 敌人 / 野生动物 / 农田
-        enemies.update(dt, player, world, data, hooks());
+        enemies.update(dt, player, world, data, hooks(), config.damageMul());
         wildlife.update(dt, player, world, data);
         updatePickups(dt);
         if (clock.day() != day) onNewDay();
 
         autosaveTimer -= dt;
         if (autosaveTimer <= 0.0) {
-            autosaveTimer = 25.0;
+            autosaveTimer = static_cast<double>(config.autosaveInterval);
             save("auto");
             saveGlobalLibrary();
         }
@@ -547,6 +576,8 @@ public:
     }
 
     void addParticle(double x, double y, const std::string& kind) {
+        double f = config.particleFactor();
+        if (f < 0.99 && noise::rand01(rng) > f) return;
         Particle p;
         p.x = x; p.y = y;
         double a = noise::rand01(rng) * 6.2831853;
@@ -560,7 +591,8 @@ public:
     }
 
     void addParticleBurst(double x, double y, int count, const std::string& kind) {
-        for (int i = 0; i < count; ++i) addParticle(x, y, kind);
+        int n = std::max(1, static_cast<int>(count * config.particleFactor()));
+        for (int i = 0; i < n; ++i) addParticle(x, y, kind);
     }
 
     void addTracer(double x1, double y1, double x2, double y2, const std::string& kind) {
@@ -635,6 +667,7 @@ public:
         player.hasTarget = false;
         addParticleBurst(player.x, player.y + 6.0, 6, "dust");
         screenShake = std::max(screenShake, 0.06);
+        playSound("dodge");
     }
 
     std::string interactShortLabel() const {
@@ -1022,6 +1055,7 @@ public:
         }
         auto iit = data.items.find(id);
         std::string name = iit != data.items.end() ? iit->second.name : id;
+        playSound("pickup");
         toast("获得 " + name + " ×" + std::to_string(count));
         notifyReady(quests.handleEvent("collect_items", id, count));
         return true;
@@ -1086,6 +1120,7 @@ public:
             notifyReady(quests.handleEvent("craft_item", prod, cnt));
             notifyReady(quests.handleEvent("collect_items", prod, cnt));
         }
+        playSound("craft");
         toast("制作了 " + r.name, "good");
         return true;
     }
@@ -1159,6 +1194,7 @@ public:
         CombatHooks hooks() {
         CombatHooks h;
         h.onPlayerHurt = [this](int dmg) {
+            playSound("hurt");
             addFloater(player.x, player.y - 30, "-" + std::to_string(dmg), "hurt");
             addParticleBurst(player.x, player.y, 5, "blood");
             screenShake = std::max(screenShake, 0.18);
@@ -1176,6 +1212,7 @@ public:
         h.addTracer = [this](double x1, double y1, double x2, double y2, const std::string& k) { addTracer(x1, y1, x2, y2, k); };
         h.shake = [this](double amount) { screenShake = std::max(screenShake, amount); };
         h.dropLoot = [this](double x, double y, const std::string& id, int cnt) { spawnPickup("item", id, cnt, x, y); };
+        h.onSound = [this](const std::string& n) { playSound(n); };
         return h;
     }
 
@@ -1479,7 +1516,7 @@ public:
         sj["read"] = nlohmann::json::array();
         for (const auto& r : story.read) sj["read"].push_back(r);
         j["story"] = sj;
-        j["settings"] = settings;
+        j["settings"] = config.toJson();
         j["selectedCrop"] = selectedCrop;
         j["searchedContainers"] = nlohmann::json::array();
         for (const auto& c : containers) if (c.searched) j["searchedContainers"].push_back(c.id);
@@ -1556,11 +1593,8 @@ public:
                 if (it.value().is_array()) for (const auto& m : it.value()) if (m.is_string()) npcMemory[it.key()].push_back(m.get<std::string>());
             }
         }
-        if (j.contains("settings") && j["settings"].is_object()) {
-            for (auto it = j["settings"].begin(); it != j["settings"].end(); ++it) {
-                if (it.value().is_boolean()) settings[it.key()] = it.value().get<bool>();
-            }
-        }
+        if (j.contains("settings")) config.load(j["settings"]);
+        saveSettings();
         if (j.contains("meta")) saveName = j["meta"].value("name", player.name);
         if (story.activeStoryId.empty() || !story.find(story.activeStoryId)) {
             if (!story.official.empty()) story.activeStoryId = story.official.front().id;
@@ -1568,7 +1602,7 @@ public:
         state = GameState::Playing;
         panel.clear();
         dialogue.active = false;
-        autosaveTimer = 25.0;
+        autosaveTimer = static_cast<double>(config.autosaveInterval);
         discoverLocation(player.currentLocation.empty() ? "starting_area" : player.currentLocation);
         toast("读取存档：" + saveName, "good");
         return true;
@@ -1577,6 +1611,7 @@ public:
     void returnToTitle() {
         if (state == GameState::Playing && player.alive) save("auto");
         saveGlobalLibrary();
+        saveSettings();
         state = GameState::Title;
         panel.clear();
         dialogue.active = false;

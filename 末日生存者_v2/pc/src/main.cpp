@@ -14,6 +14,7 @@
 #include "engine/Renderer.hpp"
 #include "engine/Startup.hpp"
 #include "resources/AssetManager.hpp"
+#include "resources/AudioFx.hpp"
 #include "behavior/Game.hpp"
 #include "behavior/View.hpp"
 #include "ui/UI.hpp"
@@ -64,6 +65,7 @@ int main() {
     AssetManager assets;
     assets.root = assetRoot + "/";
     assets.registerDefaults();
+    AudioFx audio;
 
     Game game;
     UI ui;
@@ -74,6 +76,7 @@ int main() {
     std::vector<std::string> bootLog;
     startup.add("初始化行为层与数据", [&]() { game.init(assetRoot, saveDir); });
     startup.add("加载素材资源", [&]() { assets.loadAll(); });
+    startup.add("初始化音效", [&]() { audio.init(); });
     startup.add("加载中文字体", [&]() {
         std::vector<std::string> texts;
         texts.push_back(UI::uiFontText());
@@ -92,6 +95,10 @@ int main() {
         return 1;
     }
     for (const auto& l : bootLog) std::cout << "[Startup] " << l << "\n";
+    game.soundHook = [&](const std::string& name) {
+        float vol = static_cast<float>(game.config.masterVolume) / 100.0f * static_cast<float>(game.config.sfxVolume) / 100.0f;
+        audio.play(name, vol);
+    };
 
     TaskSystem tasks;
     PerformanceMonitor perf;
@@ -139,6 +146,7 @@ int main() {
                   << " story=" << (game.story.active() ? game.story.active()->title : "none")
                   << " player=(" << game.player.x << "," << game.player.y << ")\n";
         assets.unloadAll();
+        audio.unload();
         renderer.unload();
         CloseWindow();
         return 0;
@@ -170,6 +178,15 @@ int main() {
         if (game.state == GameState::Title) {
             if (IsKeyPressed(KEY_ESCAPE) && ui.isModalOpen()) ui.closePanel();
         }
+        if (IsKeyPressed(KEY_F11)) {
+            game.config.fullscreen = !game.config.fullscreen;
+            game.saveSettings();
+        }
+        static bool lastFullscreen = game.config.fullscreen;
+        if (game.config.fullscreen != lastFullscreen) {
+            lastFullscreen = game.config.fullscreen;
+            ToggleFullscreen();
+        }
         Vector2 axis = input.axis();
         game.update(dt, axis.x, axis.y, input.shift());
         // 摄像机跟随
@@ -188,7 +205,7 @@ int main() {
     auto render = [&]() {
         renderer.width = static_cast<float>(GetScreenWidth());
         renderer.height = static_cast<float>(GetScreenHeight());
-        renderer.uiScale = std::clamp(std::min(renderer.width / 1280.0f, renderer.height / 720.0f), 0.75f, 1.5f);
+        renderer.uiScale = std::clamp(std::min(renderer.width / 1280.0f, renderer.height / 720.0f) * static_cast<float>(game.config.uiScaleFactor()), 0.7f, 1.9f);
         BeginDrawing();
         if (game.state == GameState::Title) {
             renderer.clear(Renderer::kBg);
@@ -213,6 +230,7 @@ int main() {
     kernel.start(update, render);
 
     assets.unloadAll();
+    audio.unload();
     renderer.unload();
     CloseWindow();
     return 0;

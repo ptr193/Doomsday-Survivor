@@ -63,6 +63,7 @@ struct CombatHooks {
     std::function<void(double, double, double, double, const std::string&)> addTracer;
     std::function<void(double)> shake;
     std::function<void(double, double, const std::string&, int)> dropLoot;
+    std::function<void(const std::string&)> onSound;
 };
 
 class EnemySystem {
@@ -168,7 +169,7 @@ public:
         }
     }
 
-    void update(double dt, Player& player, const World& world, const GameData& data, const CombatHooks& hooks) {
+    void update(double dt, Player& player, const World& world, const GameData& data, const CombatHooks& hooks, double damageMul = 1.0) {
         spawnTimer -= dt;
         if (spawnTimer <= 0.0) {
             spawnTimer = 3.8;
@@ -434,6 +435,7 @@ public:
         e.hp -= dmg;
         e.hitFlash = 0.18;
         e.aggro = true;
+        if (hooks.onSound) hooks.onSound("hit");
         if (!e.boss && (crit || dmg > e.maxHp * 0.12)) e.staggerTimer = 0.22;
         else if (e.boss && crit) e.staggerTimer = 0.08;
         if (hooks.addFloater) {
