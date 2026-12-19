@@ -39,6 +39,19 @@ struct FloaterMsg {
     double maxLife = 0.8;
 };
 
+struct Particle {
+    double x = 0, y = 0, vx = 0, vy = 0;
+    double life = 0.5, maxLife = 0.5;
+    double size = 3.0;
+    std::string kind;
+};
+
+struct Tracer {
+    double x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+    double life = 0.12, maxLife = 0.12;
+    std::string kind;
+};
+
 struct DialogueState {
     bool active = false;
     std::string npcId;
@@ -47,7 +60,7 @@ struct DialogueState {
 };
 
 struct Interactable {
-    enum Type { None, Npc, Node, Location, Rest };
+    enum Type { None, Npc, Node, Location, Rest, Farm };
     Type type = None;
     std::string id;
     std::string label;
@@ -87,6 +100,10 @@ public:
     DialogueState dialogue;
     std::vector<ToastMsg> toasts;
     std::vector<FloaterMsg> floaters;
+    std::vector<Particle> particles;
+    std::vector<Tracer> tracers;
+    double screenShake = 0.0;
+    std::string selectedCrop = "rice";
     std::map<std::string, bool> settings{{"audio", true}, {"haptics", true}};
     uint32_t rng = 1234567;
     std::string assetRoot = "assets";
@@ -135,6 +152,29 @@ public:
         for (const auto& [eid, e] : d.enemies) {
             for (auto it = e.loot_table.begin(); it != e.loot_table.end(); ++it) ensure(it.key(), it.key(), "material");
         }
+        auto ensureAmmo = [&](const std::string& id, const std::string& name) {
+            ensure(id, name, "ammo");
+            d.items[id].description = "枪械/弓使用的弹药";
+            d.items[id].weight = 0.02;
+            d.items[id].value = 1;
+            d.items[id].stackable = true;
+            d.items[id].max_stack = 99;
+        };
+        ensureAmmo("ammo_9mm", "9mm 子弹");
+        ensureAmmo("ammo_shells", "霰弹");
+        ensureAmmo("ammo_556", "5.56mm 子弹");
+        auto addRecipe = [&](const std::string& id, const std::string& name, const std::map<std::string, int>& mats,
+                             const std::map<std::string, int>& prods, int exp) {
+            if (d.recipes.count(id)) return;
+            RecipeDef r;
+            r.id = id; r.name = name; r.category = "crafting"; r.description = "制作弹药";
+            r.materials = mats; r.products = prods; r.exp = exp;
+            d.recipes[id] = r;
+        };
+        addRecipe("r_ammo_9mm", "9mm 子弹 ×6", {{"metal", 1}, {"materials", 1}}, {{"ammo_9mm", 6}}, 5);
+        addRecipe("r_ammo_shells", "霰弹 ×4", {{"metal", 1}, {"cloth", 1}}, {{"ammo_shells", 4}}, 5);
+        addRecipe("r_ammo_556", "5.56mm 子弹 ×8", {{"metal", 2}, {"materials", 1}}, {{"ammo_556", 8}}, 8);
+        addRecipe("r_arrow", "箭矢 ×5", {{"wood", 1}, {"stone", 1}}, {{"arrow", 5}}, 4);
     }
 
     void reloadDataWithMods() {
@@ -210,8 +250,13 @@ public:
         clock = GameClock(240.0, 8);
         quests.init(data);
         farm.reset();
+        farm.seedEmptyPlots({"starting_area", "abandoned_farm", "farmhouse"});
         enemies.reset();
         wildlife.reset();
+        particles.clear();
+        tracers.clear();
+        screenShake = 0.0;
+        selectedCrop = "rice";
         metNpcs.clear();
         npcMemory.clear();
         labLooted = false;
@@ -252,6 +297,17 @@ public:
             f.y -= 30.0 * dt;
         }
         floaters.erase(std::remove_if(floaters.begin(), floaters.end(), [](const FloaterMsg& f) { return f.life <= 0; }), floaters.end());
+        for (auto& pt : particles) {
+            pt.life -= dt;
+            pt.x += pt.vx * dt;
+            pt.y += pt.vy * dt;
+            pt.vx *= std::pow(0.15, dt);
+            pt.vy *= std::pow(0.15, dt);
+        }
+        particles.erase(std::remove_if(particles.begin(), particles.end(), [](const Particle& p) { return p.life <= 0; }), particles.end());
+        for (auto& tr : tracers) tr.life -= dt;
+        tracers.erase(std::remove_if(tracers.begin(), tracers.end(), [](const Tracer& tr) { return tr.life <= 0; }), tracers.end());
+        screenShake = std::max(0.0, screenShake - dt * 1.8);
         if (state != GameState::Playing || !panel.empty() || dialogue.active) return;
         playTime += dt;
 
@@ -370,6 +426,103 @@ public:
     }
 
     // ===== 交互 =====
+    // ===== 动作玩法辅助：武器、NPC/农田世界坐标、特效 =====
+    struct WeaponSpec {
+        bool ranged = false;
+        double range = 88.0;
+        double arc = 1.25;
+        double cooldown = 0.44;
+        int maxTargets = 999;
+        std::string ammoItem;
+        std::string kind = "melee";
+        std::string name = "空手";
+    };
+
+    WeaponSpec weaponSpec() const {
+        WeaponSpec spec;
+        auto wit = player.equipment.find("weapon");
+        if (wit == player.equipment.end() || wit->second.empty()) return spec;
+        auto iit = data.items.find(wit->second);
+        if (iit == data.items.end()) return spec;
+        const ItemDef& w = iit->second;
+        spec.name = w.name;
+        if (w.id == "knife" || w.id == "hunting_knife" || w.id == "bone_knife") spec.cooldown = 0.32;
+        else if (w.id == "baseball_bat") spec.cooldown = 0.55;
+        else spec.cooldown = 0.44;
+        if (w.id == "bow" || !w.ammo_type.empty()) {
+            spec.ranged = true;
+            spec.kind = w.id == "bow" ? "arrow" : "bullet";
+            spec.ammoItem = w.id == "bow" ? "arrow" : (w.ammo_type == "9mm" ? "ammo_9mm" : (w.ammo_type == "shells" ? "ammo_shells" : "ammo_556"));
+            if (w.id == "pistol") { spec.range = 420; spec.arc = 0.45; spec.cooldown = 0.34; spec.maxTargets = 1; }
+            else if (w.id == "shotgun") { spec.range = 270; spec.arc = 0.55; spec.cooldown = 0.78; spec.maxTargets = 3; spec.kind = "shell"; }
+            else if (w.id == "assault_rifle") { spec.range = 520; spec.arc = 0.4; spec.cooldown = 0.17; spec.maxTargets = 1; }
+            else if (w.id == "bow") { spec.range = 400; spec.arc = 0.4; spec.cooldown = 0.55; spec.maxTargets = 1; }
+        }
+        return spec;
+    }
+
+    std::string weaponInfo() const {
+        WeaponSpec spec = weaponSpec();
+        if (!spec.ranged) return spec.name;
+        int ammo = spec.ammoItem.empty() ? 0 : player.countItem(spec.ammoItem);
+        std::string an = data.items.count(spec.ammoItem) ? data.items.at(spec.ammoItem).name : spec.ammoItem;
+        return spec.name + " · " + an + " " + std::to_string(ammo);
+    }
+
+    std::pair<double, double> npcWorldPos(const std::string& npcId) const {
+        auto it = data.npcs.find(npcId);
+        if (it == data.npcs.end()) return {player.x, player.y};
+        auto lit = world.locations.find(it->second.location);
+        if (lit == world.locations.end()) return {player.x, player.y};
+        int idx = 0;
+        for (const auto& [id, n] : data.npcs) {
+            if (id == npcId) break;
+            if (n.location == it->second.location) idx++;
+        }
+        double bx = lit->second.x * World::LOC_SCALE;
+        double by = lit->second.y * World::LOC_SCALE;
+        double angle = -0.7 + idx * 1.05;
+        return {bx + std::cos(angle) * 54.0, by + std::sin(angle) * 54.0};
+    }
+
+    std::pair<double, double> plotWorldPos(int plotIndex) const {
+        if (plotIndex < 0 || plotIndex >= static_cast<int>(farm.plots.size())) return {player.x, player.y};
+        const FarmPlot& plot = farm.plots[static_cast<size_t>(plotIndex)];
+        auto lit = world.locations.find(plot.locationId);
+        if (lit == world.locations.end()) return {player.x, player.y};
+        int idx = 0;
+        for (int i = 0; i < plotIndex; ++i) if (farm.plots[static_cast<size_t>(i)].locationId == plot.locationId) idx++;
+        static const double ox[] = {-64, 0, 64, -64, 0, 64};
+        static const double oy[] = {52, 52, 52, 114, 114, 114};
+        int k = idx % 6;
+        return {lit->second.x * World::LOC_SCALE + ox[k], lit->second.y * World::LOC_SCALE + oy[k]};
+    }
+
+    void addParticle(double x, double y, const std::string& kind) {
+        Particle p;
+        p.x = x; p.y = y;
+        double a = noise::rand01(rng) * 6.2831853;
+        double sp = 30.0 + noise::rand01(rng) * 90.0;
+        p.vx = std::cos(a) * sp;
+        p.vy = std::sin(a) * sp;
+        p.life = p.maxLife = 0.35 + noise::rand01(rng) * 0.3;
+        p.size = 2.0 + noise::rand01(rng) * 3.0;
+        p.kind = kind;
+        particles.push_back(p);
+    }
+
+    void addParticleBurst(double x, double y, int count, const std::string& kind) {
+        for (int i = 0; i < count; ++i) addParticle(x, y, kind);
+    }
+
+    void addTracer(double x1, double y1, double x2, double y2, const std::string& kind) {
+        Tracer t;
+        t.x1 = x1; t.y1 = y1; t.x2 = x2; t.y2 = y2;
+        t.life = t.maxLife = 0.12;
+        t.kind = kind;
+        tracers.push_back(t);
+    }
+
     Interactable nearestInteractable() const {
         Interactable best;
         best.dist = 1e9;
@@ -384,13 +537,26 @@ public:
                 best.dist = d;
             }
         };
-        // NPC
+        // NPC（按地点分散站位）
         for (const auto& [id, npc] : data.npcs) {
-            auto lit = world.locations.find(npc.location);
-            if (lit == world.locations.end()) continue;
-            double nx = lit->second.x * World::LOC_SCALE + 46.0;
-            double ny = lit->second.y * World::LOC_SCALE + 34.0;
-            consider(Interactable::Npc, id, "交谈：" + npc.name, nx, ny, 82.0);
+            auto pos = npcWorldPos(id);
+            consider(Interactable::Npc, id, "交谈：" + npc.name, pos.first, pos.second, 82.0);
+        }
+        // 农田地块（世界内直接互动）
+        for (int i = 0; i < static_cast<int>(farm.plots.size()); ++i) {
+            const FarmPlot& plot = farm.plots[static_cast<size_t>(i)];
+            auto pos = plotWorldPos(i);
+            auto cit = data.crops.find(plot.cropId);
+            std::string cname = cit != data.crops.end() ? cit->second.name : "作物";
+            std::string label;
+            if (plot.cropId.empty()) {
+                std::string sc = data.crops.count(selectedCrop) ? data.crops.at(selectedCrop).name : selectedCrop;
+                label = "种植：" + sc;
+            } else if (farm.canHarvest(plot.id, data)) label = "收获：" + cname;
+            else if (plot.weeds > 0) label = "除草：" + cname;
+            else if (!plot.watered) label = "浇水：" + cname;
+            else label = "查看农田：" + cname;
+            consider(Interactable::Farm, std::to_string(plot.id), label, pos.first, pos.second, 76.0);
         }
         // 地点
         for (const auto& [id, loc] : world.locations) {
@@ -444,6 +610,32 @@ public:
             restAt(target.id);
         } else if (target.type == Interactable::Location) {
             exploreLocation(target.id);
+        } else if (target.type == Interactable::Farm) {
+            int plotId = std::atoi(target.id.c_str());
+            FarmPlot* plot = nullptr;
+            for (auto& p : farm.plots) if (p.id == plotId) { plot = &p; break; }
+            if (!plot) return;
+            if (plot->cropId.empty()) {
+                auto cit = data.crops.find(selectedCrop);
+                if (cit == data.crops.end()) { toast("请选择要种植的作物", "info"); return; }
+                if (player.money < cit->second.seed_cost) { toast("金币不足（种子需要 " + std::to_string(cit->second.seed_cost) + "）", "danger"); return; }
+                player.money -= cit->second.seed_cost;
+                if (farm.plantAtPlot(plotId, selectedCrop, data)) {
+                    notifyReady(quests.handleEvent("plant_crops", selectedCrop));
+                    addParticleBurst(target.x, target.y, 6, "leaf");
+                    toast("种下了 " + cit->second.name, "good");
+                }
+            } else if (farm.canHarvest(plotId, data)) {
+                harvestPlot(plotId);
+            } else if (plot->weeds > 0) {
+                removeWeedsAt(plotId);
+            } else if (!plot->watered) {
+                waterPlot(plotId);
+            } else {
+                auto cit2 = data.crops.find(plot->cropId);
+                int stages = cit2 != data.crops.end() ? cit2->second.growth_stages : 4;
+                toast("作物正在生长（阶段 " + std::to_string(plot->stage) + "/" + std::to_string(stages) + "）", "info");
+            }
         }
     }
 
@@ -561,26 +753,87 @@ public:
     void attack(double aimX, double aimY, bool hasAim) {
         if (state != GameState::Playing || !panel.empty() || dialogue.active) return;
         if (player.attackCooldown > 0.0 || player.stamina < 5.0) return;
+        WeaponSpec spec = weaponSpec();
+        if (spec.ranged) {
+            if (!spec.ammoItem.empty()) {
+                if (player.countItem(spec.ammoItem) <= 0) {
+                    toast("弹药不足：" + (data.items.count(spec.ammoItem) ? data.items.at(spec.ammoItem).name : spec.ammoItem), "danger");
+                    return;
+                }
+                player.removeItem(spec.ammoItem, 1);
+            }
+            if (!hasAim) {
+                // 自动瞄准最近敌人
+                double bestD = spec.range;
+                for (const auto& e : enemies.enemies) {
+                    double d = std::hypot(e.x - player.x, e.y - player.y);
+                    if (d < bestD) { bestD = d; aimX = e.x; aimY = e.y; hasAim = true; }
+                }
+            }
+        }
         if (hasAim) player.dir = std::atan2(aimY - player.y, aimX - player.x);
-        enemies.playerAttack(player, data, hooks());
+        player.attackCooldown = spec.cooldown;
+        player.attackTimer = 0.22;
+        player.stamina = std::max(0.0, player.stamina - 5.0);
+        CombatHooks h = hooks();
+        AttackResult res = enemies.playerAttack(player, data, h, spec.arc, spec.range, spec.ranged ? spec.maxTargets : 999);
         wildlife.playerAttack(player, data,
                               [this](const std::string& id, int cnt) { return giveItem(id, cnt); },
-                              [this](double x, double y, const std::string& t, const std::string& k) { addFloater(x, y, t, k); });
+                              [this](double x, double y, const std::string& t, const std::string& k) { addFloater(x, y, t, k); },
+                              spec.arc, spec.range);
+        if (spec.ranged) {
+            double mx = player.x + std::cos(player.dir) * 20.0;
+            double my = player.y + std::sin(player.dir) * 20.0;
+            double ex = res.hit ? res.hitX : player.x + std::cos(player.dir) * spec.range;
+            double ey = res.hit ? res.hitY : player.y + std::sin(player.dir) * spec.range;
+            addTracer(mx, my, ex, ey, spec.kind);
+            addParticleBurst(mx, my, 5, "muzzle");
+            screenShake = std::max(screenShake, spec.kind == "shell" ? 0.22 : 0.1);
+        } else if (res.hit) {
+            screenShake = std::max(screenShake, 0.08);
+        }
     }
 
-    CombatHooks hooks() {
+    void attackAutoAim() {
+        if (state != GameState::Playing || !panel.empty() || dialogue.active) return;
+        WeaponSpec spec = weaponSpec();
+        double bestD = spec.range + 20.0;
+        double tx = player.x + std::cos(player.dir) * 60.0;
+        double ty = player.y + std::sin(player.dir) * 60.0;
+        bool found = false;
+        for (const auto& e : enemies.enemies) {
+            double d = std::hypot(e.x - player.x, e.y - player.y);
+            if (d < bestD) { bestD = d; tx = e.x; ty = e.y; found = true; }
+        }
+        if (!found) {
+            double bestA = 120.0;
+            for (const auto& a : wildlife.animals) {
+                double d = std::hypot(a.x - player.x, a.y - player.y);
+                if (d < bestA) { bestA = d; tx = a.x; ty = a.y; found = true; }
+            }
+        }
+        attack(tx, ty, found);
+    }
+
+        CombatHooks hooks() {
         CombatHooks h;
         h.onPlayerHurt = [this](int dmg) {
             addFloater(player.x, player.y - 30, "-" + std::to_string(dmg), "hurt");
+            addParticleBurst(player.x, player.y, 5, "blood");
+            screenShake = std::max(screenShake, 0.18);
             if (!player.alive) gameOver();
         };
         h.onEnemyKilled = [this](const EnemyInstance& e) {
             notifyReady(quests.handleEvent("defeat_enemies", e.type));
-            if (e.boss) toast("你击败了 " + e.name + "！", "good");
+            if (e.boss) { toast("你击败了 " + e.name + "！", "good"); screenShake = std::max(screenShake, 0.4); }
         };
         h.giveItem = [this](const std::string& id, int cnt) { return giveItem(id, cnt); };
         h.toast = [this](const std::string& msg, const std::string& kind) { toast(msg, kind); };
         h.addFloater = [this](double x, double y, const std::string& t, const std::string& k) { addFloater(x, y, t, k); };
+        h.addParticle = [this](double x, double y, const std::string& k) { addParticle(x, y, k); };
+        h.addParticleBurst = [this](double x, double y, int n, const std::string& k) { addParticleBurst(x, y, n, k); };
+        h.addTracer = [this](double x1, double y1, double x2, double y2, const std::string& k) { addTracer(x1, y1, x2, y2, k); };
+        h.shake = [this](double amount) { screenShake = std::max(screenShake, amount); };
         return h;
     }
 
@@ -670,10 +923,10 @@ public:
     std::vector<ShopEntry> shopStock(const std::string& shopId) const {
         std::vector<std::string> ids;
         if (shopId == "medical_shop") ids = {"bandage", "medicine", "first_aid_kit", "antidote", "radiation_pills", "painkiller"};
-        else if (shopId == "weapon_shop") ids = {"knife", "baseball_bat", "cloth_armor", "leather_armor", "pistol", "bow"};
+        else if (shopId == "weapon_shop") ids = {"knife", "baseball_bat", "cloth_armor", "leather_armor", "pistol", "ammo_9mm", "shotgun", "ammo_shells", "assault_rifle", "ammo_556", "bow", "arrow"};
         else if (shopId == "crafting_shop") ids = {"wood", "metal", "cloth", "rope", "trap", "electronic"};
         else if (shopId == "tech_shop") ids = {"electronic", "battery", "research_data", "solar_panel", "glow_lantern"};
-        else ids = {"food", "water", "bandage", "cloth", "materials", "knife"};
+        else ids = {"food", "water", "bandage", "cloth", "materials", "knife", "ammo_9mm", "arrow"};
         std::vector<ShopEntry> out;
         for (const auto& id : ids) {
             auto iit = data.items.find(id);
@@ -743,6 +996,22 @@ public:
     }
 
     // ===== 农业 =====
+    void selectCrop(const std::string& cropId) {
+        if (data.crops.count(cropId)) selectedCrop = cropId;
+    }
+
+    bool plantSelectedAtPlot(int plotId) {
+        auto cit = data.crops.find(selectedCrop);
+        if (cit == data.crops.end()) { toast("请选择要种植的作物", "info"); return false; }
+        if (player.money < cit->second.seed_cost) { toast("金币不足（种子需要 " + std::to_string(cit->second.seed_cost) + "）", "danger"); return false; }
+        if (!farm.plantAtPlot(plotId, selectedCrop, data)) return false;
+        player.money -= cit->second.seed_cost;
+        notifyReady(quests.handleEvent("plant_crops", selectedCrop));
+        addParticleBurst(player.x, player.y, 6, "leaf");
+        toast("种下了 " + cit->second.name, "good");
+        return true;
+    }
+
     void plantCrop(const std::string& cropId, const std::string& locationId) {
         auto cit = data.crops.find(cropId);
         if (cit == data.crops.end()) return;
@@ -869,6 +1138,7 @@ public:
         for (const auto& r : story.read) sj["read"].push_back(r);
         j["story"] = sj;
         j["settings"] = settings;
+        j["selectedCrop"] = selectedCrop;
         nlohmann::json metArr = nlohmann::json::array();
         for (const auto& m : metNpcs) metArr.push_back(m);
         j["flags"] = {{"labLooted", labLooted}, {"metNpcs", metArr}, {"day", day}, {"weather", weather}};
@@ -911,6 +1181,9 @@ public:
         if (j.contains("quests")) quests.load(j["quests"]);
         farm.reset();
         if (j.contains("farm")) farm.load(j["farm"]);
+        if (farm.plots.empty()) farm.seedEmptyPlots({"starting_area", "abandoned_farm", "farmhouse"});
+        selectedCrop = j.value("selectedCrop", "rice");
+        if (!data.crops.count(selectedCrop)) selectedCrop = "rice";
         enemies.reset();
         wildlife.reset();
         metNpcs.clear();

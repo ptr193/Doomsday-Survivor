@@ -104,6 +104,16 @@ int main() {
         sp.mode = "pre"; sp.goodness = 70; sp.brightness = 70; sp.richness = 60; sp.coherence = 80; sp.horror = "partial";
         game.newGame("测试员", "autotest-seed", "generate", sp);
         renderer.setCamera(static_cast<float>(game.player.x), static_cast<float>(game.player.y));
+        // 生成近战敌人与技能敌人，验证即时战斗表现
+        {
+            EnemyInstance w = game.enemies.spawn("mutant_wolf", game.player.x + 90.0, game.player.y + 10.0, game.data);
+            w.hp = 40.0; w.maxHp = 40.0;
+            game.enemies.enemies.push_back(w);
+            EnemyInstance spider = game.enemies.spawn("giant_spider", game.player.x - 130.0, game.player.y + 50.0, game.data);
+            spider.specialTimer = 0.0;
+            game.enemies.enemies.push_back(spider);
+        }
+        game.attackAutoAim();
         for (int i = 0; i < 3; ++i) {
             game.update(0.016, 0.0f, 0.0f, false);
             BeginDrawing();
@@ -188,7 +198,7 @@ int main() {
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                 game.setMoveTarget(world.x, world.y);
             }
-            if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) || IsKeyPressed(KEY_SPACE)) {
+            if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT) || IsKeyDown(KEY_SPACE)) {
                 game.attack(world.x, world.y, true);
             }
         }

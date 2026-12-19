@@ -46,6 +46,8 @@ class GameView(
     private var tapX = 0f
     private var tapY = 0f
     private var tapTime = 0L
+    private var attackHeld = false
+    private var attackPointer = -1
 
     // 界面状态
     private var panelPage = 0
@@ -110,6 +112,7 @@ class GameView(
             val blocked = game.panel.isNotEmpty() || game.dialogue.active
             if (!blocked) game.clock.update(dt)
             game.update(dt, axisX, axisY, hypot(axisX.toDouble(), axisY.toDouble()) > 0.92)
+            if (attackHeld && !blocked && game.state == GameState.PLAYING) game.attackAutoAim()
             if (game.state == GameState.PLAYING) {
                 val dx = game.player.x - camX
                 val dy = game.player.y - camY
@@ -135,7 +138,13 @@ class GameView(
                 val x = event.x
                 val y = event.y
                 val canJoy = game.state == GameState.PLAYING && game.panel.isEmpty() && !game.dialogue.active
-                if (canJoy && x < vw * 0.36f && y > vh * 0.42f) {
+                val adx = x - (vw - 96f * s)
+                val ady = y - (vh - 122f * s)
+                if (canJoy && hypot(adx, ady) <= 64f * s) {
+                    attackPointer = event.getPointerId(0)
+                    attackHeld = true
+                    game.attackAutoAim()
+                } else if (canJoy && x < vw * 0.36f && y > vh * 0.42f) {
                     joyPointer = event.getPointerId(0)
                     joyCx = 132f * s
                     joyCy = vh - 150f * s
@@ -156,7 +165,10 @@ class GameView(
             }
             MotionEvent.ACTION_UP -> {
                 val id = event.getPointerId(idx)
-                if (id == joyPointer) {
+                if (id == attackPointer) {
+                    attackPointer = -1
+                    attackHeld = false
+                } else if (id == joyPointer) {
                     joyPointer = -1
                     axisX = 0f
                     axisY = 0f
@@ -171,6 +183,8 @@ class GameView(
             MotionEvent.ACTION_CANCEL -> {
                 joyPointer = -1
                 tapPointer = -1
+                attackPointer = -1
+                attackHeld = false
                 axisX = 0f
                 axisY = 0f
             }
@@ -386,7 +400,10 @@ class GameView(
     private fun drawWorld(c: Canvas) {
         c.drawColor(COL_BG)
         c.save()
-        c.translate(vw / 2f - camX.toFloat(), vh / 2f - camY.toFloat())
+        val shake = game.screenShake.toFloat()
+        val shx = if (shake > 0.001f) sin(timeSec * 97.0).toFloat() * shake * 16f * s else 0f
+        val shy = if (shake > 0.001f) cos(timeSec * 83.0).toFloat() * shake * 16f * s else 0f
+        c.translate(vw / 2f - camX.toFloat() + shx, vh / 2f - camY.toFloat() + shy)
 
         val T = World.TILE
         val tx0 = floor((camX - vw / 2.0 - T) / T).toInt()
@@ -449,6 +466,57 @@ class GameView(
             drawTextCenter(c, label, lx, ly + 67f * s, 14f * s, if (known) COL_TEXT else COL_MUTED)
         }
 
+        // 农田地块
+        for (i in game.farm.plots.indices) {
+            val plot = game.farm.plots[i]
+            val pos = game.plotWorldPos(i)
+            val px = pos.first.toFloat(); val py = pos.second.toFloat()
+            if (abs(px - camX) > vw / 2 + 80 || abs(py - camY) > vh / 2 + 80) continue
+            paint.style = Paint.Style.FILL
+            paint.color = 0xFF302216.toInt()
+            c.drawOval(RectF(px - 30f * s, py - 6f * s, px + 30f * s, py + 24f * s), paint)
+            paint.color = 0xFF563C24.toInt()
+            c.drawOval(RectF(px - 26f * s, py - 8f * s, px + 26f * s, py + 18f * s), paint)
+            stroke.color = 0xCC3C2A1A.toInt(); stroke.strokeWidth = 2f * s
+            c.drawLine(px - 18f * s, py + 2f * s, px + 18f * s, py + 2f * s, stroke)
+            c.drawLine(px - 18f * s, py + 8f * s, px + 18f * s, py + 8f * s, stroke)
+            if (plot.cropId.isNotEmpty()) {
+                val crop = game.data.crops[plot.cropId]
+                val stages = crop?.growthStages ?: 4
+                val ratio = (plot.stage.toFloat() / max(1, stages)).coerceIn(0f, 1f)
+                val leaf = entityColor(plot.cropId)
+                for (k in 0 until 3) {
+                    val sx = px - 14f * s + k * 14f * s
+                    val sy = py + 2f * s
+                    if (plot.stage == 0) {
+                        stroke.color = 0xFF6EAA5A.toInt(); stroke.strokeWidth = 2f * s
+                        c.drawLine(sx, sy + 4f * s, sx, sy - 2f * s, stroke)
+                        paint.color = 0xFF78B464.toInt()
+                        c.drawCircle(sx - 2f * s, sy - 2f * s, 3f * s, paint)
+                    } else {
+                        val h = (8f + ratio * 16f) * s
+                        stroke.color = 0xFF46783C.toInt(); stroke.strokeWidth = 2.5f * s
+                        c.drawLine(sx, sy + 4f * s, sx, sy - h, stroke)
+                        paint.color = leaf
+                        c.drawCircle(sx, sy - h, (4f + ratio * 3f) * s, paint)
+                        if (plot.stage >= stages) {
+                            paint.color = 0xFFF0C850.toInt()
+                            c.drawCircle(sx + 3f * s, sy - h + 2f * s, 2.5f * s, paint)
+                        }
+                    }
+                }
+            }
+            if (!plot.watered && plot.cropId.isNotEmpty()) {
+                paint.color = 0xB464B4DC.toInt()
+                c.drawCircle(px + 18f * s, py - 12f * s, 2.5f * s, paint)
+            }
+            repeat(plot.weeds) { w ->
+                val wx = px - 16f * s + w * 12f * s
+                stroke.color = 0xDC5A8240.toInt(); stroke.strokeWidth = 1.5f * s
+                c.drawLine(wx, py + 12f * s, wx + 3f * s, py + 2f * s, stroke)
+            }
+        }
+
         // 资源点
         for (ty in ty0 - 1..ty1 + 1) {
             for (tx in tx0 - 1..tx1 + 1) {
@@ -478,11 +546,11 @@ class GameView(
             drawEnemy(c, e)
         }
 
-        // NPC
+        // NPC（按地点分散站位 + 任务标记）
         for ((id, npc) in game.data.npcs) {
-            val loc = game.world.locations[npc.location] ?: continue
-            val nx = (loc.x * World.LOC_SCALE + 46).toFloat()
-            val ny = (loc.y * World.LOC_SCALE + 34).toFloat()
+            val pos = game.npcWorldPos(id)
+            val nx = pos.first.toFloat()
+            val ny = pos.second.toFloat()
             if (abs(nx - camX) > vw / 2 + 100 || abs(ny - camY) > vh / 2 + 100) continue
             paint.style = Paint.Style.FILL
             paint.color = 0x50000000
@@ -499,10 +567,64 @@ class GameView(
             paint.color = 0xFFFFD27A.toInt()
             c.drawCircle(nx + 13f * s, ny + 5f * s, 4f * s, paint)
             drawTextCenter(c, npc.name, nx, ny + 20f * s, 12f * s, COL_ACCENT2)
+            var ready = false; var active = false
+            for (qid in npc.quests) {
+                when (game.quests.states[qid]?.status) {
+                    "ready" -> ready = true
+                    "active" -> active = true
+                }
+            }
+            if (ready || active) {
+                paint.color = if (ready) COL_GOOD else 0xFFFFD25E.toInt()
+                c.drawCircle(nx, ny - 36f * s, 10f * s, paint)
+                drawTextCenter(c, if (ready) "?" else "!", nx, ny - 45f * s, 16f * s, 0xFF1A1109.toInt(), true)
+            }
         }
 
         // 玩家
         drawPlayer(c)
+
+        // 敌人范围预警
+        for (tg in game.enemies.telegraphs) {
+            val tx = tg.x.toFloat(); val ty = tg.y.toFloat()
+            val ratio = (1.0 - tg.timer / max(0.01, tg.maxTimer)).toFloat().coerceIn(0f, 1f)
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb(38, 255, 60, 40)
+            c.drawCircle(tx, ty, tg.radius.toFloat(), paint)
+            paint.color = Color.argb(80, 255, 60, 40)
+            c.drawCircle(tx, ty, tg.radius.toFloat() * ratio, paint)
+            stroke.color = Color.argb(200, 255, 90, 70); stroke.strokeWidth = 2f * s
+            c.drawCircle(tx, ty, tg.radius.toFloat(), stroke)
+        }
+        // 粒子与弹道
+        for (pt in game.particles) {
+            val alpha = (pt.life / max(0.01, pt.maxLife)).coerceIn(0.0, 1.0)
+            val col = when (pt.kind) {
+                "blood" -> Color.rgb(190, 40, 32)
+                "muzzle" -> Color.rgb(255, 220, 120)
+                "leaf" -> Color.rgb(110, 190, 90)
+                "blast" -> Color.rgb(255, 140, 50)
+                "death" -> Color.rgb(120, 30, 30)
+                "blink" -> Color.rgb(180, 140, 255)
+                "warn" -> Color.rgb(255, 210, 94)
+                else -> Color.rgb(255, 220, 160)
+            }
+            paint.color = Color.argb((alpha * 255).toInt(), Color.red(col), Color.green(col), Color.blue(col))
+            c.drawCircle(pt.x.toFloat(), pt.y.toFloat(), pt.size.toFloat() * s, paint)
+        }
+        for (tr in game.tracers) {
+            val alpha = (tr.life / max(0.01, tr.maxLife)).coerceIn(0.0, 1.0)
+            val col = when (tr.kind) {
+                "shell" -> Color.rgb(255, 170, 80)
+                "arrow" -> Color.rgb(230, 210, 160)
+                else -> Color.rgb(255, 236, 150)
+            }
+            stroke.color = Color.argb((alpha * 255).toInt(), Color.red(col), Color.green(col), Color.blue(col))
+            stroke.strokeWidth = 2.5f * s
+            c.drawLine(tr.x1.toFloat(), tr.y1.toFloat(), tr.x2.toFloat(), tr.y2.toFloat(), stroke)
+            paint.color = stroke.color
+            c.drawCircle(tr.x2.toFloat(), tr.y2.toFloat(), 3f * s, paint)
+        }
 
         // 飘字
         for (f in game.floaters) {
@@ -648,6 +770,19 @@ class GameView(
         paint.color = if (e.boss) 0xFFFF4B3A.toInt() else 0xFFFFE66D.toInt()
         c.drawCircle(x + ex - sin(e.dir).toFloat() * 5f * s, y + ey + cos(e.dir).toFloat() * 5f * s, 2.5f * s, paint)
         c.drawCircle(x + ex + sin(e.dir).toFloat() * 5f * s, y + ey - cos(e.dir).toFloat() * 5f * s, 2.5f * s, paint)
+        if (e.windupTimer > 0.0) {
+            val tt = (e.windupTimer / 0.32).toFloat().coerceIn(0f, 1f)
+            stroke.color = Color.argb((120 + 120 * (1f - tt)).toInt().coerceIn(0, 255), 255, 80, 60)
+            stroke.strokeWidth = 3f * s
+            c.drawCircle(x, y, rad + 14f * s, stroke)
+            stroke.strokeWidth = 5f * s
+            c.drawArc(RectF(x - rad - 12f * s, y - rad - 12f * s, x + rad + 12f * s, y + rad + 12f * s), -90f, 360f * (1f - tt), false, stroke)
+            drawTextCenter(c, "!", x, y - rad - 44f * s, 20f * s, 0xFFFF5A46.toInt(), true)
+        }
+        if (e.staggerTimer > 0.0) {
+            stroke.color = 0xA0FFFFC8.toInt(); stroke.strokeWidth = 2f * s
+            c.drawCircle(x, y, rad + 6f * s, stroke)
+        }
         if (e.hp < e.maxHp || e.aggro) {
             val w = (if (e.boss) 64f else 34f) * s
             paint.color = 0x8C000000.toInt()
@@ -826,6 +961,22 @@ class GameView(
             bx += bw + gap
         }
         drawTextCenter(c, "左下摇杆移动 · 点击地面行走 · 右下按钮操作", vw / 2f, vh - 66f * s, 11f * s, 0x99A89A86.toInt())
+
+        // 武器与弹药
+        val winfo = "武器：" + game.weaponInfo()
+        val ww = textWidth(winfo, 13f * s) + 22f * s
+        fillRound(c, RectF(vw / 2f - ww / 2f, vh - 86f * s, vw / 2f + ww / 2f, vh - 60f * s), 10f * s, 0xDC14100C.toInt())
+        drawTextCenter(c, winfo, vw / 2f, vh - 81f * s, 13f * s, COL_ACCENT2)
+        // 首领血条
+        val boss = game.enemies.enemies.firstOrNull { it.boss && it.aggro && !it.dead }
+        if (boss != null) {
+            val bw2 = 360f * s
+            val bx2 = vw / 2f - bw2 / 2f
+            val by2 = 46f * s
+            fillRound(c, RectF(bx2 - 10f * s, by2 - 4f * s, bx2 + bw2 + 10f * s, by2 + 30f * s), 8f * s, 0xE6140C0A.toInt())
+            drawTextCenter(c, "${boss.name}  Lv.${boss.level}  阶段 ${boss.phase}", vw / 2f, by2 - 1f * s, 13f * s, 0xFFFFB4A0.toInt(), true)
+            drawBar(c, RectF(bx2, by2 + 19f * s, bx2 + bw2, by2 + 26f * s), (boss.hp / max(1.0, boss.maxHp)).toFloat(), 0xFFFF5A3C.toInt())
+        }
 
         // 虚拟摇杆
         joyCx = 132f * s
@@ -1479,13 +1630,19 @@ class GameView(
                 val crop = game.data.crops[p.cropId]
                 val card = RectF(body.left, y, body.right, y + 68f * s)
                 panelBox(c, card, 0x9614100C.toInt(), 0x60C49A62.toInt(), 9f * s)
-                drawText(c, "${crop?.name ?: p.cropId}  阶段 ${p.stage}/${crop?.growthStages ?: 4} ${if (p.watered) "· 已浇水" else "· 缺水"}${if (p.weeds > 0) " · 杂草 ${p.weeds}" else ""}", body.left + 12f * s, y + 8f * s, 13f * s, COL_TEXT, true)
+                val line = if (p.cropId.isEmpty()) "空地块 · 可直接种植 ${game.data.crops[game.selectedCrop]?.name ?: game.selectedCrop}"
+                    else "${crop?.name ?: p.cropId}  阶段 ${p.stage}/${crop?.growthStages ?: 4} ${if (p.watered) "· 已浇水" else "· 缺水"}${if (p.weeds > 0) " · 杂草 ${p.weeds}" else ""}"
+                drawText(c, line, body.left + 12f * s, y + 8f * s, 13f * s, COL_TEXT, true)
                 drawText(c, "地块 #${p.id} · ${p.locationId}", body.left + 12f * s, y + 32f * s, 11f * s, COL_MUTED)
-                val bx = body.right - 310f * s
-                button(c, RectF(bx, y + 16f * s, bx + 78f * s, y + 52f * s), "浇水", !p.watered, fontSize = 12f * s) { game.waterPlot(p.id) }
-                button(c, RectF(bx + 86f * s, y + 16f * s, bx + 164f * s, y + 52f * s), "除草", p.weeds > 0, fontSize = 12f * s) { game.removeWeedsAt(p.id) }
-                val can = game.farm.canHarvest(p.id, game.data)
-                button(c, RectF(bx + 172f * s, y + 16f * s, bx + 250f * s, y + 52f * s), "收获", can, can, 12f * s) { game.harvestPlot(p.id) }
+                if (p.cropId.isEmpty()) {
+                    button(c, RectF(body.right - 100f * s, y + 16f * s, body.right - 14f * s, y + 52f * s), "种植", true, true, 12f * s) { game.plantSelectedAtPlot(p.id) }
+                } else {
+                    val bx = body.right - 310f * s
+                    button(c, RectF(bx, y + 16f * s, bx + 78f * s, y + 52f * s), "浇水", !p.watered, fontSize = 12f * s) { game.waterPlot(p.id) }
+                    button(c, RectF(bx + 86f * s, y + 16f * s, bx + 164f * s, y + 52f * s), "除草", p.weeds > 0, fontSize = 12f * s) { game.removeWeedsAt(p.id) }
+                    val can = game.farm.canHarvest(p.id, game.data)
+                    button(c, RectF(bx + 172f * s, y + 16f * s, bx + 250f * s, y + 52f * s), "收获", can, can, 12f * s) { game.harvestPlot(p.id) }
+                }
                 y += 76f * s
             }
             if (pages > 1) {
@@ -1500,11 +1657,13 @@ class GameView(
             val start = panelPage * pageSize
             for (i in start until min(start + pageSize, crops.size)) {
                 val crop = crops[i]
+                val sel = game.selectedCrop == crop.id
                 val card = RectF(body.left, y, body.right, y + 68f * s)
-                panelBox(c, card, 0x9614100C.toInt(), 0x60C49A62.toInt(), 9f * s)
-                drawText(c, "${crop.name} · ${crop.type}", body.left + 12f * s, y + 8f * s, 13f * s, COL_TEXT, true)
+                panelBox(c, card, if (sel) 0xBE36281A.toInt() else 0x9614100C.toInt(), if (sel) COL_ACCENT else 0x60C49A62.toInt(), 9f * s)
+                drawText(c, "${crop.name} · ${crop.type}${if (sel) " · 已选择" else ""}", body.left + 12f * s, y + 8f * s, 13f * s, COL_TEXT, true)
                 drawText(c, "${crop.description} · 种子 ${crop.seedCost} 金 · 每阶段 ${crop.growthDaysPerStage} 天", body.left + 12f * s, y + 32f * s, 11f * s, COL_MUTED)
-                button(c, RectF(body.right - 100f * s, y + 16f * s, body.right - 14f * s, y + 52f * s), "种植", game.player.money >= crop.seedCost, fontSize = 12f * s) {
+                button(c, RectF(body.right - 190f * s, y + 16f * s, body.right - 110f * s, y + 52f * s), if (sel) "已选择" else "选择", !sel, false, 12f * s) { game.selectCrop(crop.id) }
+                button(c, RectF(body.right - 100f * s, y + 16f * s, body.right - 14f * s, y + 52f * s), "种植", game.player.money >= crop.seedCost, false, 12f * s) {
                     game.plantCrop(crop.id, game.player.currentLocation)
                 }
                 y += 76f * s
@@ -1564,8 +1723,9 @@ class GameView(
     }
 
     private fun panelHelp(c: Canvas, body: RectF) {
-        val text = "操作：左下虚拟摇杆移动（推到底自动冲刺）；点击地面自动行走；右下「攻击」自动朝向最近敌人、「互动」采集/交谈/探索/休息、「恢复」快捷使用物品；底部栏打开背包/制作/任务/故事/地图/农田/菜单。\n\n" +
-            "玩法循环：探索地点 → 采集资源 → 制作武器/护甲/药品 → 击败变异生物与 BOSS → 完成任务领取奖励 → 回营地休息保存。\n\n" +
+        val text = "操作：左下虚拟摇杆移动（推到底自动冲刺）；点击地面自动行走；右下「攻击」按住可连续攻击并自动朝向最近敌人（近战弧光 / 远程弹道），「互动」采集/交谈/探索/休息/农田种植浇水除草收获，「恢复」快捷使用物品；底部栏打开背包/制作/任务/故事/地图/农田/菜单。\n\n" +
+            "战斗：装备近战或远程武器（手枪/霰弹枪/突击步枪/弓，远程消耗弹药）；敌人攻击前有前摇与红色范围预警圈，注意走位躲避；受击后有短暂无敌帧；BOSS 分阶段并显示顶部血条。\n\n" +
+            "玩法循环：探索地点 → 采集资源 → 制作武器/护甲/药品/弹药 → 击败变异生物与 BOSS → 完成任务领取奖励 → 在世界农田地块种植作物 → 回营地休息保存。\n\n" +
             "世界：每个存档由种子生成独立地图，柏林噪音决定地形、天气、温度与资源；地形与资源来自原版全部内容（90 件物品、22 种敌人、30 个配方、13 个任务、15 个 NPC、9 种地形、11 种作物、11 种野生动物、16 篇官方故事）。\n\n" +
             "特色系统：故事书（官方故事 / 剧情生成器 / 玩家投稿 / MOD 故事）；剧情生成器支持事前生成与实时续写，可调好坏、明暗、丰富度、恐怖元素、适应走向；MOD 为 JSON 数据包，导入即用。\n\n" +
             "存档：自动存档 + 3 个手动槽位，JSON 格式与 C++ 端完全一致，可互相拷贝读取。"

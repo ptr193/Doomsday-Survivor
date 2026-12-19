@@ -28,6 +28,35 @@ public:
         nextId = 1;
     }
 
+    // 在世界中的农田地点预置空地块，玩家可直接走到地块旁按互动种植
+    void seedEmptyPlots(const std::vector<std::string>& locationIds) {
+        for (const auto& loc : locationIds) {
+            for (int i = 0; i < 3; ++i) {
+                FarmPlot p;
+                p.id = nextId++;
+                p.locationId = loc;
+                p.cropId.clear();
+                p.watered = false;
+                plots.push_back(p);
+            }
+        }
+    }
+
+    bool plantAtPlot(int plotId, const std::string& cropId, const GameData& data) {
+        if (!data.crops.count(cropId)) return false;
+        for (auto& p : plots) {
+            if (p.id != plotId) continue;
+            if (!p.cropId.empty()) return false;
+            p.cropId = cropId;
+            p.stage = 0;
+            p.daysInStage = 0;
+            p.watered = true;
+            p.weeds = 0;
+            return true;
+        }
+        return false;
+    }
+
     FarmPlot* plant(const std::string& cropId, const std::string& locationId, const GameData& data) {
         if (!data.crops.count(cropId)) return nullptr;
         FarmPlot p;
@@ -64,6 +93,7 @@ public:
 
     void advanceDay(const GameData& data) {
         for (auto& p : plots) {
+            if (p.cropId.empty()) continue;
             if (!p.watered) {
                 p.watered = false;
                 continue;
@@ -83,6 +113,7 @@ public:
     bool canHarvest(int plotId, const GameData& data) const {
         for (const auto& p : plots) {
             if (p.id != plotId) continue;
+            if (p.cropId.empty()) return false;
             auto it = data.crops.find(p.cropId);
             if (it == data.crops.end()) return false;
             return p.stage >= it->second.growth_stages;
@@ -101,6 +132,7 @@ public:
         HarvestResult res;
         for (size_t i = 0; i < plots.size(); ++i) {
             if (plots[i].id != plotId) continue;
+            if (plots[i].cropId.empty()) return res;
             auto it = data.crops.find(plots[i].cropId);
             if (it == data.crops.end()) return res;
             const CropDef& c = it->second;

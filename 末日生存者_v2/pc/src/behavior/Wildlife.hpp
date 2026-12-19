@@ -91,17 +91,18 @@ public:
 
     bool playerAttack(Player& player, const GameData& data,
                       const std::function<bool(const std::string&, int)>& giveItem,
-                      const std::function<void(double, double, const std::string&, const std::string&)>& addFloater) {
+                      const std::function<void(double, double, const std::string&, const std::string&)>& addFloater,
+                      double angleRange = 1.25, double range = 82.0) {
         bool hitAny = false;
         for (auto& a : animals) {
             double dx = a.x - player.x;
             double dy = a.y - player.y;
             double dist = std::hypot(dx, dy);
-            if (dist > 82.0 + a.radius) continue;
+            if (dist > range + a.radius) continue;
             double diff = std::atan2(dy, dx) - player.dir;
             while (diff > 3.14159265) diff -= 6.2831853;
             while (diff < -3.14159265) diff += 6.2831853;
-            if (std::fabs(diff) > 1.25) continue;
+            if (std::fabs(diff) > angleRange) continue;
             hitAny = true;
             double dmg = player.attackPower(data) * (0.85 + noise::rand01(rng) * 0.3);
             a.hp -= dmg;

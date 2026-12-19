@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -11,7 +12,7 @@
 #include "World.hpp"
 #include "Perlin.hpp"
 
-// 行为层：战斗系统（22 种敌人 / BOSS 分阶段）
+// 行为层：即时动作战斗系统（22 种敌人 / BOSS / 技能前摇 / 范围预警 / 硬直 / 击退）
 struct EnemyInstance {
     int uid = 0;
     std::string type, name, description;
@@ -25,11 +26,30 @@ struct EnemyInstance {
     double hitFlash = 0.0;
     double knockX = 0.0, knockY = 0.0;
     double wanderAngle = 0.0, wanderTimer = 1.0;
-    double specialTimer = 3.0;
+    double specialTimer = 2.5;
+    double windupTimer = 0.0;
+    double staggerTimer = 0.0;
+    double chargeTimer = 0.0;
+    double chargeAngle = 0.0;
+    double buffTimer = 0.0;
     int phase = 1;
     bool aggro = false;
     bool dead = false;
     bool boss = false;
+};
+
+struct Telegraph {
+    double x = 0, y = 0;
+    double radius = 70;
+    double timer = 0.7;
+    double maxTimer = 0.7;
+    double damage = 5;
+};
+
+struct AttackResult {
+    bool hit = false;
+    double hitX = 0, hitY = 0;
+    int targets = 0;
 };
 
 struct CombatHooks {
@@ -38,11 +58,16 @@ struct CombatHooks {
     std::function<bool(const std::string&, int)> giveItem;
     std::function<void(const std::string&, const std::string&)> toast;
     std::function<void(double, double, const std::string&, const std::string&)> addFloater;
+    std::function<void(double, double, const std::string&)> addParticle;
+    std::function<void(double, double, int, const std::string&)> addParticleBurst;
+    std::function<void(double, double, double, double, const std::string&)> addTracer;
+    std::function<void(double)> shake;
 };
 
 class EnemySystem {
 public:
     std::vector<EnemyInstance> enemies;
+    std::vector<Telegraph> telegraphs;
     double spawnTimer = 2.5;
     std::set<std::string> bossSpawned;
     uint32_t rng = 12345;
@@ -50,8 +75,29 @@ public:
 
     void reset() {
         enemies.clear();
+        telegraphs.clear();
         spawnTimer = 2.5;
         bossSpawned.clear();
+    }
+
+    static bool hasAbility(const EnemyDef& d, const std::string& a) {
+        return std::find(d.abilities.begin(), d.abilities.end(), a) != d.abilities.end();
+    }
+
+    static bool isChargeAbility(const EnemyDef& d) {
+        return hasAbility(d, "pounce") || hasAbility(d, "ferocious_charge") || hasAbility(d, "pack_rush");
+    }
+    static bool isRangedAbility(const EnemyDef& d) {
+        static const char* names[] = {"web_shot", "acid_spray", "precision_shot", "energy_blast", "spore_burst",
+                                      "grenade_throw", "earth_shatter", "tail_sting", "irradiate"};
+        for (const char* n : names) if (hasAbility(d, n)) return true;
+        return false;
+    }
+    static bool isBlinkAbility(const EnemyDef& d) {
+        return hasAbility(d, "burrow") || hasAbility(d, "ambush") || hasAbility(d, "phase_shift") || hasAbility(d, "teleport");
+    }
+    static bool isRoarAbility(const EnemyDef& d) {
+        return hasAbility(d, "howl") || hasAbility(d, "roar");
     }
 
     EnemyInstance spawn(const std::string& type, double x, double y, const GameData& data) {
@@ -72,6 +118,7 @@ public:
         e.boss = d.boss;
         e.wanderAngle = noise::rand01(rng) * 6.2831853;
         e.wanderTimer = 1.0 + noise::rand01(rng) * 2.0;
+        e.specialTimer = 2.0 + noise::rand01(rng) * 2.5;
         return e;
     }
 
@@ -85,7 +132,6 @@ public:
         std::string type = "mutant_rat";
         if (tit != data.terrains.end() && !tit->second.enemies.empty()) {
             const auto& list = tit->second.enemies;
-            // 普通刷怪避开 BOSS
             for (int tries = 0; tries < 4; ++tries) {
                 const std::string& cand = list[static_cast<size_t>(noise::rand01(rng) * list.size()) % list.size()];
                 auto eit = data.enemies.find(cand);
@@ -115,6 +161,7 @@ public:
                 if (data.enemies.count(spot.enemyId)) {
                     enemies.push_back(spawn(spot.enemyId, lx + 60.0, ly + 40.0, data));
                     if (hooks.toast) hooks.toast(spot.label, "danger");
+                    if (hooks.shake) hooks.shake(0.4);
                 }
             }
         }
@@ -131,8 +178,12 @@ public:
         spawnBosses(player, world, data, hooks);
 
         for (auto& e : enemies) {
+            auto defIt = data.enemies.find(e.type);
+            const EnemyDef* def = defIt != data.enemies.end() ? &defIt->second : nullptr;
             e.attackCooldown = std::max(0.0, e.attackCooldown - dt);
             e.hitFlash = std::max(0.0, e.hitFlash - dt);
+            e.staggerTimer = std::max(0.0, e.staggerTimer - dt);
+            e.buffTimer = std::max(0.0, e.buffTimer - dt);
             double dx = player.x - e.x;
             double dy = player.y - e.y;
             double dist = std::hypot(dx, dy);
@@ -141,40 +192,113 @@ public:
             if (dist > 900.0) e.aggro = false;
 
             double speed = e.speed;
+            if (e.buffTimer > 0.0) speed *= 1.2;
             if (e.boss) {
                 e.phase = (e.hp / e.maxHp > 0.66) ? 1 : (e.hp / e.maxHp > 0.33 ? 2 : 3);
                 if (e.phase == 2) speed *= 1.1;
                 if (e.phase == 3) speed *= 1.25;
             }
+            if (def && hasAbility(*def, "regenerate") && e.hitFlash <= 0.0 && e.hp < e.maxHp) {
+                e.hp = std::min(e.maxHp, e.hp + e.maxHp * 0.012 * dt);
+            }
+
+            // 击退衰减
+            double kx = e.knockX, ky = e.knockY;
+            e.knockX *= std::pow(0.02, dt);
+            e.knockY *= std::pow(0.02, dt);
+            e.x = std::clamp(e.x + kx * dt, 20.0, World::WORLD_W - 20.0);
+            e.y = std::clamp(e.y + ky * dt, 20.0, World::WORLD_H - 20.0);
+
+            // 硬直中无法行动
+            if (e.staggerTimer > 0.0) continue;
+
+            // 攻击前摇：前摇结束时若玩家仍在范围则造成伤害
+            if (e.windupTimer > 0.0) {
+                e.windupTimer -= dt;
+                if (e.windupTimer <= 0.0 && player.alive) {
+                    if (dist <= e.radius + 40.0) {
+                        double dmg = e.attack * (e.buffTimer > 0.0 ? 1.1 : 1.0);
+                        if (e.boss && e.phase == 3) dmg *= 1.2;
+                        int reduced = player.damage(dmg, data);
+                        if (hooks.onPlayerHurt && reduced > 0) hooks.onPlayerHurt(reduced);
+                    }
+                    e.attackCooldown = 1.15;
+                }
+                continue;
+            }
+
+            // 冲刺技能
+            if (e.chargeTimer > 0.0) {
+                e.chargeTimer -= dt;
+                e.dir = e.chargeAngle;
+                e.x = std::clamp(e.x + std::cos(e.chargeAngle) * speed * 2.6 * dt, 20.0, World::WORLD_W - 20.0);
+                e.y = std::clamp(e.y + std::sin(e.chargeAngle) * speed * 2.6 * dt, 20.0, World::WORLD_H - 20.0);
+                if (dist < e.radius + 34.0 && e.attackCooldown <= 0.0 && player.alive) {
+                    int reduced = player.damage(e.attack * 1.1, data);
+                    if (hooks.onPlayerHurt && reduced > 0) hooks.onPlayerHurt(reduced);
+                    e.attackCooldown = 1.0;
+                }
+                continue;
+            }
 
             double vx = 0.0, vy = 0.0;
             if (e.aggro) {
                 e.dir = std::atan2(dy, dx);
-                if (dist > e.radius + 24.0) {
-                    vx = dx / dist * speed;
-                    vy = dy / dist * speed;
-                } else if (e.attackCooldown <= 0.0) {
-                    e.attackCooldown = 1.15;
-                    double dmg = e.attack * (0.85 + noise::rand01(rng) * 0.3);
-                    if (e.boss && e.phase == 3) dmg *= 1.2;
-                    int reduced = player.damage(dmg, data);
-                    if (hooks.onPlayerHurt) hooks.onPlayerHurt(reduced);
-                }
-                // BOSS 特殊技能：范围冲击 / 回血
-                if (e.boss) {
-                    e.specialTimer -= dt;
-                    if (e.specialTimer <= 0.0) {
-                        e.specialTimer = 5.0;
-                        if (dist < 170.0 && e.phase >= 2) {
-                            double dmg = e.attack * 0.8;
-                            int reduced = player.damage(dmg, data);
-                            if (hooks.onPlayerHurt) hooks.onPlayerHurt(reduced);
-                            if (hooks.toast) hooks.toast(e.name + " 发动了范围冲击！", "danger");
+                // 技能冷却
+                if (def && e.specialTimer <= 0.0) {
+                    if (isChargeAbility(*def) && dist > 140.0 && dist < 460.0) {
+                        e.chargeTimer = 0.5;
+                        e.chargeAngle = std::atan2(dy, dx);
+                        e.specialTimer = 4.5;
+                        if (hooks.addFloater) hooks.addFloater(e.x, e.y - e.radius - 8, "冲锋！", "warn");
+                        continue;
+                    } else if (isRangedAbility(*def) && dist < 380.0) {
+                        Telegraph t;
+                        t.x = player.x; t.y = player.y;
+                        t.radius = e.boss ? 115.0 : 78.0;
+                        t.maxTimer = 0.75; t.timer = 0.75;
+                        t.damage = e.attack * 0.9;
+                        telegraphs.push_back(t);
+                        e.specialTimer = 5.5;
+                        if (hooks.addFloater) hooks.addFloater(e.x, e.y - e.radius - 8, "范围攻击！", "warn");
+                        if (hooks.addParticleBurst) hooks.addParticleBurst(player.x, player.y, 6, "warn");
+                    } else if (isBlinkAbility(*def) && dist > 200.0) {
+                        double a = noise::rand01(rng) * 6.2831853;
+                        e.x = std::clamp(player.x + std::cos(a) * 110.0, 30.0, World::WORLD_W - 30.0);
+                        e.y = std::clamp(player.y + std::sin(a) * 110.0, 30.0, World::WORLD_H - 30.0);
+                        e.specialTimer = 6.0;
+                        if (hooks.addParticleBurst) hooks.addParticleBurst(e.x, e.y, 8, "blink");
+                    } else if (isRoarAbility(*def)) {
+                        e.buffTimer = 3.5;
+                        e.specialTimer = 9.0;
+                        for (auto& other : enemies) {
+                            if (std::hypot(other.x - e.x, other.y - e.y) < 260.0) other.buffTimer = 3.5;
                         }
-                        if (e.phase == 3) {
-                            e.hp = std::min(e.maxHp, e.hp + e.maxHp * 0.04);
+                        if (hooks.addFloater) hooks.addFloater(e.x, e.y - e.radius - 8, "咆哮！", "warn");
+                        if (hooks.shake) hooks.shake(0.15);
+                    } else if (e.boss) {
+                        e.specialTimer = 4.5;
+                        if (dist < 170.0 && e.phase >= 2) {
+                            Telegraph t;
+                            t.x = e.x; t.y = e.y; t.radius = 150.0; t.maxTimer = 0.7; t.timer = 0.7;
+                            t.damage = e.attack * 0.8;
+                            telegraphs.push_back(t);
+                            if (hooks.addFloater) hooks.addFloater(e.x, e.y - e.radius - 8, "范围冲击！", "warn");
                         }
                     }
+                }
+                if (e.attackCooldown <= 0.0) {
+                    if (dist > e.radius + 26.0) {
+                        vx = dx / dist * speed;
+                        vy = dy / dist * speed;
+                    } else {
+                        e.windupTimer = 0.32;
+                        if (hooks.addFloater) hooks.addFloater(e.x, e.y - e.radius - 8, "!", "warn");
+                        continue;
+                    }
+                } else if (dist > e.radius + 20.0) {
+                    vx = dx / dist * speed * 0.85;
+                    vy = dy / dist * speed * 0.85;
                 }
             } else {
                 e.wanderTimer -= dt;
@@ -186,13 +310,35 @@ public:
                 vy = std::sin(e.wanderAngle) * speed * 0.28;
                 e.dir = e.wanderAngle;
             }
-            vx += e.knockX;
-            vy += e.knockY;
-            e.knockX *= std::pow(0.02, dt);
-            e.knockY *= std::pow(0.02, dt);
+            // 敌人间分离，避免堆叠
+            for (const auto& other : enemies) {
+                if (&other == &e) continue;
+                double ox = e.x - other.x, oy = e.y - other.y;
+                double od = std::hypot(ox, oy);
+                double minD = e.radius + other.radius;
+                if (od > 0.01 && od < minD) {
+                    vx += ox / od * 60.0;
+                    vy += oy / od * 60.0;
+                }
+            }
             e.x = std::clamp(e.x + vx * dt, 20.0, World::WORLD_W - 20.0);
             e.y = std::clamp(e.y + vy * dt, 20.0, World::WORLD_H - 20.0);
-            if (e.boss && e.phase == 3) e.hp = std::min(e.maxHp, e.hp + 1.5 * dt);
+        }
+
+        // 范围预警结算
+        for (auto& t : telegraphs) t.timer -= dt;
+        for (auto it = telegraphs.begin(); it != telegraphs.end();) {
+            if (it->timer <= 0.0) {
+                if (player.alive && std::hypot(player.x - it->x, player.y - it->y) <= it->radius + 14.0) {
+                    int reduced = player.damage(it->damage, data);
+                    if (hooks.onPlayerHurt && reduced > 0) hooks.onPlayerHurt(reduced);
+                }
+                if (hooks.addParticleBurst) hooks.addParticleBurst(it->x, it->y, 14, "blast");
+                if (hooks.shake) hooks.shake(0.18);
+                it = telegraphs.erase(it);
+            } else {
+                ++it;
+            }
         }
 
         for (auto& e : enemies) {
@@ -211,7 +357,6 @@ public:
             if (noise::rand01(rngState) * 100.0 > chance) continue;
             std::string itemId = it.key();
             if (!data.items.count(itemId)) {
-                // 类别兜底映射
                 if (itemId == "food") itemId = "food";
                 else if (itemId == "materials") itemId = "materials";
                 else if (itemId == "medicine") itemId = "medicine";
@@ -223,17 +368,17 @@ public:
             int count = minC + static_cast<int>(noise::rand01(rngState) * (maxC - minC + 1));
             if (count > 0 && hooks.giveItem) hooks.giveItem(itemId, count);
         }
+        // 人形敌人额外掉落弹药
+        if ((def.id == "scavenger" || def.id == "raider_elite" || def.id == "raider_commander") && noise::rand01(rngState) < 0.45) {
+            const char* ammo = def.id == "raider_commander" ? "ammo_556" : "ammo_9mm";
+            if (data.items.count(ammo) && hooks.giveItem) hooks.giveItem(ammo, 3);
+        }
     }
 
-    void playerAttack(Player& player, const GameData& data, const CombatHooks& hooks, double angleRange = 1.25, double range = 88.0) {
-        if (player.attackCooldown > 0.0 || player.stamina < 5.0) return;
-        double weaponSpeed = 1.0;
-        auto wit = player.equipment.find("weapon");
-        if (wit != player.equipment.end() && data.items.count(wit->second)) weaponSpeed = 1.0;
-        player.attackCooldown = 0.44 / weaponSpeed;
-        player.attackTimer = 0.22;
-        player.stamina = std::max(0.0, player.stamina - 5.0);
-        bool hitAny = false;
+    AttackResult playerAttack(Player& player, const GameData& data, const CombatHooks& hooks,
+                              double angleRange = 1.25, double range = 88.0, int maxTargets = 999) {
+        AttackResult result;
+        std::vector<EnemyInstance*> candidates;
         for (auto& e : enemies) {
             double dx = e.x - player.x;
             double dy = e.y - player.y;
@@ -243,26 +388,53 @@ public:
             while (diff > 3.14159265) diff -= 6.2831853;
             while (diff < -3.14159265) diff += 6.2831853;
             if (std::fabs(diff) > angleRange) continue;
-            hitAny = true;
+            candidates.push_back(&e);
+        }
+        if (maxTargets < static_cast<int>(candidates.size())) {
+            std::sort(candidates.begin(), candidates.end(), [&](EnemyInstance* a, EnemyInstance* b) {
+                return std::hypot(a->x - player.x, a->y - player.y) < std::hypot(b->x - player.x, b->y - player.y);
+            });
+            candidates.resize(maxTargets);
+        }
+        for (auto* ep : candidates) {
+            EnemyInstance& e = *ep;
+            double dx = e.x - player.x;
+            double dy = e.y - player.y;
             double base = player.attackPower(data) * (0.85 + noise::rand01(rng) * 0.3);
             bool crit = noise::rand01(rng) < player.attr("luck") * 0.008;
             double dmg = std::max(1.0, base * (crit ? 1.8 : 1.0) - e.defense * 0.4);
+            if (!result.hit) {
+                result.hit = true;
+                result.hitX = e.x;
+                result.hitY = e.y;
+            }
+            result.targets++;
             damageEnemy(e, dmg, crit, player, data, hooks);
             double angle = std::atan2(dy, dx);
-            e.knockX = std::cos(angle) * 170.0;
-            e.knockY = std::sin(angle) * 170.0;
+            e.knockX = std::cos(angle) * 190.0;
+            e.knockY = std::sin(angle) * 190.0;
         }
-        (void)hitAny;
+        enemies.erase(std::remove_if(enemies.begin(), enemies.end(), [](const EnemyInstance& e) { return e.dead; }), enemies.end());
+        return result;
     }
 
     void damageEnemy(EnemyInstance& e, double dmg, bool crit, Player& player, const GameData& data, const CombatHooks& hooks) {
+        auto defIt = data.enemies.find(e.type);
+        if (defIt != data.enemies.end() && hasAbility(defIt->second, "dodge") && noise::rand01(rng) < 0.25) {
+            if (hooks.addFloater) hooks.addFloater(e.x, e.y - e.radius, "闪避", "warn");
+            return;
+        }
         e.hp -= dmg;
         e.hitFlash = 0.18;
         e.aggro = true;
+        if (!e.boss && (crit || dmg > e.maxHp * 0.12)) e.staggerTimer = 0.22;
+        else if (e.boss && crit) e.staggerTimer = 0.08;
         if (hooks.addFloater) {
             hooks.addFloater(e.x, e.y - e.radius, std::to_string(static_cast<int>(std::round(dmg))) + (crit ? "!" : ""),
                              crit ? "crit" : "dmg");
         }
+        if (hooks.addParticleBurst) hooks.addParticleBurst(e.x, e.y, 4, "blood");
+        if (hooks.shake) hooks.shake(0.05);
         if (e.hp <= 0.0) {
             e.dead = true;
             player.stats["kills"]++;
@@ -275,6 +447,7 @@ public:
                 uint32_t local = rng + static_cast<uint32_t>(e.uid * 7919);
                 applyLoot(dit->second, data, hooks, local);
             }
+            if (hooks.addParticleBurst) hooks.addParticleBurst(e.x, e.y, 10, "death");
             if (hooks.onEnemyKilled) hooks.onEnemyKilled(e);
         }
     }

@@ -7,6 +7,7 @@ import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -15,6 +16,16 @@ enum class GameState { TITLE, PLAYING, DEAD }
 data class ToastMsg(var message: String, var kind: String = "info", var life: Double = 3.2)
 data class FloaterMsg(var x: Double, var y: Double, var text: String, var kind: String, var life: Double = 0.8, var maxLife: Double = 0.8)
 data class DialogueState(var active: Boolean = false, var npcId: String = "", var topic: String = "", var reply: String = "")
+
+data class ParticleMsg(
+    var x: Double, var y: Double, var vx: Double, var vy: Double,
+    var life: Double = 0.5, var maxLife: Double = 0.5, var size: Double = 3.0, var kind: String = "spark",
+)
+
+data class TracerMsg(
+    var x1: Double, var y1: Double, var x2: Double, var y2: Double,
+    var life: Double = 0.12, var maxLife: Double = 0.12, var kind: String = "bullet",
+)
 
 data class Interactable(
     var type: Int = NONE,
@@ -32,6 +43,7 @@ data class Interactable(
         const val NODE = 2
         const val LOCATION = 3
         const val REST = 4
+        const val FARM = 5
     }
 }
 
@@ -69,6 +81,10 @@ class Game {
     var dialogue = DialogueState()
     val toasts = ArrayList<ToastMsg>()
     val floaters = ArrayList<FloaterMsg>()
+    val particles = ArrayList<ParticleMsg>()
+    val tracers = ArrayList<TracerMsg>()
+    var screenShake: Double = 0.0
+    var selectedCrop: String = "rice"
     val settings = linkedMapOf("audio" to true, "haptics" to true)
     val rng = uintArrayOf(1234567u)
     var assetRoot: String = "assets"
@@ -145,8 +161,10 @@ class Game {
         clock = GameClock(240.0, 8)
         quests.init(data)
         farm.reset()
+        farm.seedEmptyPlots(listOf("starting_area", "abandoned_farm", "farmhouse"))
         enemies.reset()
         wildlife.reset()
+        particles.clear(); tracers.clear(); screenShake = 0.0; selectedCrop = "rice"
         metNpcs.clear()
         npcMemory.clear()
         labLooted = false
@@ -181,6 +199,17 @@ class Game {
         while (it.hasNext()) { val t = it.next(); t.life -= dt; if (t.life <= 0) it.remove() }
         val fit = floaters.iterator()
         while (fit.hasNext()) { val f = fit.next(); f.life -= dt; f.y -= 30.0 * dt; if (f.life <= 0) fit.remove() }
+        val pit = particles.iterator()
+        while (pit.hasNext()) {
+            val pt = pit.next()
+            pt.life -= dt
+            pt.x += pt.vx * dt; pt.y += pt.vy * dt
+            pt.vx *= 0.15.pow(dt); pt.vy *= 0.15.pow(dt)
+            if (pt.life <= 0) pit.remove()
+        }
+        val trit = tracers.iterator()
+        while (trit.hasNext()) { val tr = trit.next(); tr.life -= dt; if (tr.life <= 0) trit.remove() }
+        screenShake = max(0.0, screenShake - dt * 1.8)
         if (state != GameState.PLAYING || panel.isNotEmpty() || dialogue.active) return
         playTime += dt
 
@@ -281,6 +310,96 @@ class Game {
         for (qid in readyIds) data.quests[qid]?.let { toast("任务可领取：${it.name}", "good") }
     }
 
+    // ===== 动作玩法辅助：武器、NPC/农田世界坐标、特效 =====
+    data class WeaponSpec(
+        var ranged: Boolean = false,
+        var range: Double = 88.0,
+        var arc: Double = 1.25,
+        var cooldown: Double = 0.44,
+        var maxTargets: Int = 999,
+        var ammoItem: String = "",
+        var kind: String = "melee",
+        var name: String = "空手",
+    )
+
+    fun weaponSpec(): WeaponSpec {
+        val spec = WeaponSpec()
+        val wid = player.equipment["weapon"] ?: ""
+        if (wid.isEmpty()) return spec
+        val w = data.items[wid] ?: return spec
+        spec.name = w.name
+        spec.cooldown = when (w.id) {
+            "knife", "hunting_knife", "bone_knife" -> 0.32
+            "baseball_bat" -> 0.55
+            else -> 0.44
+        }
+        if (w.id == "bow" || w.ammoType.isNotEmpty()) {
+            spec.ranged = true
+            spec.kind = if (w.id == "bow") "arrow" else "bullet"
+            spec.ammoItem = when {
+                w.id == "bow" -> "arrow"
+                w.ammoType == "9mm" -> "ammo_9mm"
+                w.ammoType == "shells" -> "ammo_shells"
+                else -> "ammo_556"
+            }
+            when (w.id) {
+                "pistol" -> { spec.range = 420.0; spec.arc = 0.45; spec.cooldown = 0.34; spec.maxTargets = 1 }
+                "shotgun" -> { spec.range = 270.0; spec.arc = 0.55; spec.cooldown = 0.78; spec.maxTargets = 3; spec.kind = "shell" }
+                "assault_rifle" -> { spec.range = 520.0; spec.arc = 0.4; spec.cooldown = 0.17; spec.maxTargets = 1 }
+                "bow" -> { spec.range = 400.0; spec.arc = 0.4; spec.cooldown = 0.55; spec.maxTargets = 1 }
+            }
+        }
+        return spec
+    }
+
+    fun weaponInfo(): String {
+        val spec = weaponSpec()
+        if (!spec.ranged) return spec.name
+        val ammo = player.countItem(spec.ammoItem)
+        val an = data.items[spec.ammoItem]?.name ?: spec.ammoItem
+        return "${spec.name} · $an $ammo"
+    }
+
+    fun npcWorldPos(npcId: String): Pair<Double, Double> {
+        val npc = data.npcs[npcId] ?: return player.x to player.y
+        val loc = world.locations[npc.location] ?: return player.x to player.y
+        var idx = 0
+        for ((id, n) in data.npcs) {
+            if (id == npcId) break
+            if (n.location == npc.location) idx++
+        }
+        val bx = loc.x * World.LOC_SCALE
+        val by = loc.y * World.LOC_SCALE
+        val angle = -0.7 + idx * 1.05
+        return (bx + cos(angle) * 54.0) to (by + sin(angle) * 54.0)
+    }
+
+    fun plotWorldPos(plotIndex: Int): Pair<Double, Double> {
+        val plot = farm.plots.getOrNull(plotIndex) ?: return player.x to player.y
+        val loc = world.locations[plot.locationId] ?: return player.x to player.y
+        var idx = 0
+        for (i in 0 until plotIndex) if (farm.plots[i].locationId == plot.locationId) idx++
+        val ox = doubleArrayOf(-64.0, 0.0, 64.0, -64.0, 0.0, 64.0)
+        val oy = doubleArrayOf(52.0, 52.0, 52.0, 114.0, 114.0, 114.0)
+        val k = idx % 6
+        return (loc.x * World.LOC_SCALE + ox[k]) to (loc.y * World.LOC_SCALE + oy[k])
+    }
+
+    fun addParticle(x: Double, y: Double, kind: String) {
+        val a = NoiseUtil.rand01(rng) * 6.2831853
+        val sp = 30.0 + NoiseUtil.rand01(rng) * 90.0
+        particles.add(ParticleMsg(x, y, cos(a) * sp, sin(a) * sp, 0.35 + NoiseUtil.rand01(rng) * 0.3, 0.0, 2.0 + NoiseUtil.rand01(rng) * 3.0, kind))
+        particles.last().maxLife = particles.last().life
+    }
+
+    fun addParticleBurst(x: Double, y: Double, count: Int, kind: String) {
+        repeat(count) { addParticle(x, y, kind) }
+    }
+
+    fun addTracer(x1: Double, y1: Double, x2: Double, y2: Double, kind: String) {
+        tracers.add(TracerMsg(x1, y1, x2, y2, 0.12, 0.12, kind))
+    }
+
     fun nearestInteractable(): Interactable {
         val best = Interactable()
         best.dist = 1e9
@@ -291,10 +410,21 @@ class Game {
             }
         }
         for ((id, npc) in data.npcs) {
-            val loc = world.locations[npc.location] ?: continue
-            val nx = loc.x * World.LOC_SCALE + 46.0
-            val ny = loc.y * World.LOC_SCALE + 34.0
-            consider(Interactable.NPC, id, "交谈：${npc.name}", nx, ny, 82.0)
+            val pos = npcWorldPos(id)
+            consider(Interactable.NPC, id, "交谈：${npc.name}", pos.first, pos.second, 82.0)
+        }
+        for (i in farm.plots.indices) {
+            val plot = farm.plots[i]
+            val pos = plotWorldPos(i)
+            val cname = data.crops[plot.cropId]?.name ?: "作物"
+            val label = when {
+                plot.cropId.isEmpty() -> "种植：" + (data.crops[selectedCrop]?.name ?: selectedCrop)
+                farm.canHarvest(plot.id, data) -> "收获：$cname"
+                plot.weeds > 0 -> "除草：$cname"
+                !plot.watered -> "浇水：$cname"
+                else -> "查看农田：$cname"
+            }
+            consider(Interactable.FARM, plot.id.toString(), label, pos.first, pos.second, 76.0)
         }
         for ((id, loc) in world.locations) {
             val lx = loc.x * World.LOC_SCALE
@@ -331,6 +461,20 @@ class Game {
             }
             Interactable.REST -> restAt(target.id)
             Interactable.LOCATION -> exploreLocation(target.id)
+            Interactable.FARM -> {
+                val plotId = target.id.toIntOrNull() ?: return
+                val plot = farm.plots.firstOrNull { it.id == plotId } ?: return
+                when {
+                    plot.cropId.isEmpty() -> plantSelectedAtPlot(plotId)
+                    farm.canHarvest(plotId, data) -> harvestPlot(plotId)
+                    plot.weeds > 0 -> removeWeedsAt(plotId)
+                    !plot.watered -> waterPlot(plotId)
+                    else -> {
+                        val stages = data.crops[plot.cropId]?.growthStages ?: 4
+                        toast("作物正在生长（阶段 ${plot.stage}/$stages）", "info")
+                    }
+                }
+            }
         }
     }
 
@@ -439,37 +583,88 @@ class Game {
     fun attack(aimX: Double, aimY: Double, hasAim: Boolean) {
         if (state != GameState.PLAYING || panel.isNotEmpty() || dialogue.active) return
         if (player.attackCooldown > 0.0 || player.stamina < 5.0) return
-        if (hasAim) player.dir = atan2(aimY - player.y, aimX - player.x)
-        enemies.playerAttack(player, data, hooks())
-        wildlife.playerAttack(player, data, hooks())
+        val spec = weaponSpec()
+        var ax = aimX
+        var ay = aimY
+        var aim = hasAim
+        if (spec.ranged) {
+            if (spec.ammoItem.isNotEmpty()) {
+                if (player.countItem(spec.ammoItem) <= 0) {
+                    toast("弹药不足：${data.items[spec.ammoItem]?.name ?: spec.ammoItem}", "danger")
+                    return
+                }
+                player.removeItem(spec.ammoItem, 1)
+            }
+            if (!aim) {
+                var bestD = spec.range
+                for (e in enemies.enemies) {
+                    val d = hypot(e.x - player.x, e.y - player.y)
+                    if (d < bestD) { bestD = d; ax = e.x; ay = e.y; aim = true }
+                }
+            }
+        }
+        if (aim) player.dir = atan2(ay - player.y, ax - player.x)
+        player.attackCooldown = spec.cooldown
+        player.attackTimer = 0.22
+        player.stamina = max(0.0, player.stamina - 5.0)
+        val h = hooks()
+        val res = enemies.playerAttack(player, data, h, spec.arc, spec.range, if (spec.ranged) spec.maxTargets else 999)
+        wildlife.playerAttack(player, data, h, spec.arc, spec.range)
+        if (spec.ranged) {
+            val mx = player.x + cos(player.dir) * 20.0
+            val my = player.y + sin(player.dir) * 20.0
+            val ex = if (res.hit) res.hitX else player.x + cos(player.dir) * spec.range
+            val ey = if (res.hit) res.hitY else player.y + sin(player.dir) * spec.range
+            addTracer(mx, my, ex, ey, spec.kind)
+            addParticleBurst(mx, my, 5, "muzzle")
+            screenShake = max(screenShake, if (spec.kind == "shell") 0.22 else 0.1)
+        } else if (res.hit) {
+            screenShake = max(screenShake, 0.08)
+        }
     }
 
     fun attackAutoAim() {
         if (state != GameState.PLAYING || panel.isNotEmpty() || dialogue.active) return
-        var best: EnemyInstance? = null
-        var bestD = 130.0
+        val spec = weaponSpec()
+        var bestD = spec.range + 20.0
+        var tx = player.x + cos(player.dir) * 60.0
+        var ty = player.y + sin(player.dir) * 60.0
+        var found = false
         for (e in enemies.enemies) {
             val d = hypot(e.x - player.x, e.y - player.y)
-            if (d < bestD) { bestD = d; best = e }
+            if (d < bestD) { bestD = d; tx = e.x; ty = e.y; found = true }
         }
-        if (best != null) attack(best.x, best.y, true) else attack(player.x + cos(player.dir) * 60, player.y + sin(player.dir) * 60, true)
+        if (!found) {
+            var bestA = 120.0
+            for (a in wildlife.animals) {
+                val d = hypot(a.x - player.x, a.y - player.y)
+                if (d < bestA) { bestA = d; tx = a.x; ty = a.y; found = true }
+            }
+        }
+        attack(tx, ty, found)
     }
 
     fun hooks(): CombatHooks = object : CombatHooks {
         override fun onPlayerHurt(dmg: Int) {
             addFloater(player.x, player.y - 30, "-$dmg", "hurt")
+            addParticleBurst(player.x, player.y, 5, "blood")
+            screenShake = max(screenShake, 0.18)
             if (!player.alive) gameOver()
         }
         override fun onEnemyKilled(e: EnemyInstance) {
             notifyReady(quests.handleEvent("defeat_enemies", e.type))
-            if (e.boss) toast("你击败了 ${e.name}！", "good")
+            if (e.boss) { toast("你击败了 ${e.name}！", "good"); screenShake = max(screenShake, 0.4) }
         }
         override fun giveItem(id: String, count: Int): Boolean = this@Game.giveItem(id, count)
         override fun toast(msg: String, kind: String) = this@Game.toast(msg, kind)
         override fun addFloater(x: Double, y: Double, text: String, kind: String) = this@Game.addFloater(x, y, text, kind)
+        override fun addParticle(x: Double, y: Double, kind: String) = this@Game.addParticle(x, y, kind)
+        override fun addParticleBurst(x: Double, y: Double, count: Int, kind: String) = this@Game.addParticleBurst(x, y, count, kind)
+        override fun addTracer(x1: Double, y1: Double, x2: Double, y2: Double, kind: String) = this@Game.addTracer(x1, y1, x2, y2, kind)
+        override fun shake(amount: Double) { screenShake = max(screenShake, amount) }
     }
 
-    fun openDialogue(npcId: String) {
+        fun openDialogue(npcId: String) {
         val npc = data.npcs[npcId] ?: return
         dialogue = DialogueState(active = true, npcId = npcId, topic = "greet")
         dialogue.reply = StorySystem.npcReply(npc, "greet", npcMemory[npcId] ?: emptyList(), clock.isNight, storyTone())
@@ -535,10 +730,10 @@ class Game {
     fun shopStock(shopId: String): List<ShopEntry> {
         val ids = when (shopId) {
             "medical_shop" -> listOf("bandage", "medicine", "first_aid_kit", "antidote", "radiation_pills", "painkiller")
-            "weapon_shop" -> listOf("knife", "baseball_bat", "cloth_armor", "leather_armor", "pistol", "bow")
+            "weapon_shop" -> listOf("knife", "baseball_bat", "cloth_armor", "leather_armor", "pistol", "ammo_9mm", "shotgun", "ammo_shells", "assault_rifle", "ammo_556", "bow", "arrow")
             "crafting_shop" -> listOf("wood", "metal", "cloth", "rope", "trap", "electronic")
             "tech_shop" -> listOf("electronic", "battery", "research_data", "solar_panel", "glow_lantern")
-            else -> listOf("food", "water", "bandage", "cloth", "materials", "knife")
+            else -> listOf("food", "water", "bandage", "cloth", "materials", "knife", "ammo_9mm", "arrow")
         }
         return ids.mapNotNull { id ->
             val def = data.items[id] ?: return@mapNotNull null
@@ -589,6 +784,21 @@ class Game {
         if (q.category == "side") notifyReady(quests.handleEvent("complete_quests", "side"))
         checkStoryUnlocks()
         toast("领取任务奖励：${q.name}", "good")
+    }
+
+    fun selectCrop(cropId: String) {
+        if (data.crops.containsKey(cropId)) selectedCrop = cropId
+    }
+
+    fun plantSelectedAtPlot(plotId: Int): Boolean {
+        val c = data.crops[selectedCrop] ?: return false
+        if (player.money < c.seedCost) { toast("金币不足（种子需要 ${c.seedCost}）", "danger"); return false }
+        if (!farm.plantAtPlot(plotId, selectedCrop, data)) return false
+        player.money -= c.seedCost
+        notifyReady(quests.handleEvent("plant_crops", selectedCrop))
+        addParticleBurst(player.x, player.y, 6, "leaf")
+        toast("种下了 ${c.name}", "good")
+        return true
     }
 
     fun plantCrop(cropId: String, locationId: String) {
@@ -701,6 +911,7 @@ class Game {
             "farm" to farm.serialize(),
             "story" to sj,
             "settings" to LinkedHashMap(settings),
+            "selectedCrop" to selectedCrop,
             "flags" to Json.obj(
                 "labLooted" to labLooted, "metNpcs" to metNpcs.toList(),
                 "day" to day, "weather" to weather,
@@ -743,6 +954,10 @@ class Game {
         if (j.containsKey("quests")) quests.load(Json.asMap(j["quests"]))
         farm.reset()
         if (j.containsKey("farm")) farm.load(Json.asList(j["farm"]))
+        if (farm.plots.isEmpty()) farm.seedEmptyPlots(listOf("starting_area", "abandoned_farm", "farmhouse"))
+        selectedCrop = Json.str(j, "selectedCrop", "rice")
+        if (!data.crops.containsKey(selectedCrop)) selectedCrop = "rice"
+        particles.clear(); tracers.clear(); screenShake = 0.0
         enemies.reset()
         wildlife.reset()
         metNpcs.clear()

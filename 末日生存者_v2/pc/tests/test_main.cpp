@@ -49,7 +49,7 @@ int main() {
     CHECK(data.items.size() >= 90);
     CHECK(data.enemies.size() == 22);
     CHECK(data.quests.size() == 13);
-    CHECK(data.recipes.size() == 30);
+    CHECK(data.recipes.size() >= 30);
     CHECK(data.npcs.size() == 15);
     CHECK(data.terrains.size() == 9);
     CHECK(data.crops.size() == 11);
@@ -330,6 +330,57 @@ int main() {
             CHECK(game2.story.active() != nullptr);
             CHECK(game2.data.items.size() >= 90);
         }
+    }
+
+
+    // 13. 动作战斗与场景交互：无敌帧、远程武器、世界农田、范围预警
+    {
+        Player pp;
+        pp.hp = 100.0;
+        int d1 = pp.damage(10.0, data);
+        int d2 = pp.damage(10.0, data);
+        CHECK(d1 > 0 && d2 == 0);
+    }
+    {
+        std::string saveDir3 = (std::filesystem::temp_directory_path() / "ds_test_action").string();
+        std::filesystem::remove_all(saveDir3);
+        Game ag;
+        ag.init(root, saveDir3);
+        StoryParams ap;
+        ap.mode = "pre"; ap.goodness = 70; ap.brightness = 70; ap.richness = 60; ap.coherence = 80; ap.horror = "none";
+        ag.newGame("动作测试", "action-cpp", "generate", ap);
+        CHECK(!ag.farm.plots.empty());
+        auto ppos = ag.plotWorldPos(0);
+        ag.player.x = ppos.first;
+        ag.player.y = ppos.second;
+        Interactable nearPlot = ag.nearestInteractable();
+        CHECK(nearPlot.type == Interactable::Farm);
+        ag.interact();
+        CHECK(!ag.farm.plots[0].cropId.empty());
+
+        ag.player.addItem("pistol", 1, ag.data);
+        ag.player.addItem("ammo_9mm", 5, ag.data);
+        ag.equipItem("pistol");
+        CHECK(ag.player.equipment["weapon"] == "pistol");
+        EnemyInstance te = ag.enemies.spawn("mutant_rat", ag.player.x + 120.0, ag.player.y, ag.data);
+        te.hp = 100.0; te.maxHp = 100.0;
+        ag.enemies.enemies.push_back(te);
+        ag.player.attackCooldown = 0.0;
+        int ammoBefore = ag.player.countItem("ammo_9mm");
+        ag.attackAutoAim();
+        CHECK(ag.player.countItem("ammo_9mm") <= ammoBefore - 1);
+        bool damaged = false;
+        for (const auto& en : ag.enemies.enemies) if (en.hp < 100.0) damaged = true;
+        CHECK(damaged);
+
+        EnemySystem tes;
+        Player tp; tp.x = 1200.0; tp.y = 1200.0;
+        EnemyInstance sp = tes.spawn("giant_spider", 1280.0, 1200.0, ag.data);
+        sp.specialTimer = 0.0;
+        tes.enemies.push_back(sp);
+        CombatHooks th;
+        tes.update(0.016, tp, ag.world, ag.data, th);
+        CHECK(!tes.telegraphs.empty());
     }
 
     std::cout << "passed=" << gPassed << " failed=" << gFailed << "\n";

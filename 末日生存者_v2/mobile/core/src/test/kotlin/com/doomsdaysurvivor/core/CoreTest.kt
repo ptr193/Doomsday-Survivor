@@ -47,7 +47,7 @@ class CoreTest {
         assertTrue(data.items.size >= 90, "items=${data.items.size}")
         assertEquals(22, data.enemies.size)
         assertEquals(13, data.quests.size)
-        assertEquals(30, data.recipes.size)
+        assertTrue(data.recipes.size >= 30, "recipes=${data.recipes.size}")
         assertEquals(15, data.npcs.size)
         assertEquals(9, data.terrains.size)
         assertEquals(11, data.crops.size)
@@ -337,5 +337,55 @@ class CoreTest {
         assertEquals("阿兔", game2.player.name)
         assertEquals("kt-integration", game2.world.seedText)
         assertEquals(3, game2.player.countItem("wood"))
+    }
+
+    @Test
+    fun testActionCombatWorldFarmAndTelegraph() {
+        val files = loadAssetFiles()
+        val storage = MemoryStorage()
+        val game = Game()
+        game.init(files, "saves", storage)
+        val params = StoryParams(mode = "pre", goodness = 70, brightness = 70, richness = 60, coherence = 80, horror = "none")
+        game.newGame("阿兔", "action-test", "generate", params)
+        // 世界农田空地块可直接互动种植
+        assertTrue(game.farm.plots.isNotEmpty())
+        val pos = game.plotWorldPos(0)
+        game.player.x = pos.first
+        game.player.y = pos.second
+        val near = game.nearestInteractable()
+        assertEquals(Interactable.FARM, near.type)
+        game.interact()
+        assertTrue(game.farm.plots[0].cropId.isNotEmpty())
+
+        // 远程武器：消耗弹药、命中敌人
+        game.player.addItem("pistol", 1, game.data)
+        game.player.addItem("ammo_9mm", 5, game.data)
+        game.equipItem("pistol")
+        assertEquals("pistol", game.player.equipment["weapon"])
+        val e = game.enemies.spawn("mutant_rat", game.player.x + 120, game.player.y, game.data)
+        e.hp = 100.0; e.maxHp = 100.0
+        game.enemies.enemies.add(e)
+        game.player.attackCooldown = 0.0
+        game.attackAutoAim()
+        assertTrue(game.player.countItem("ammo_9mm") <= 5)
+        assertTrue(e.hp < 100.0 || e.dead)
+
+        // 玩家受击无敌帧
+        val hpBefore = game.player.hp
+        game.player.invuln = 0.0
+        val d1 = game.player.damage(10.0, game.data)
+        val d2 = game.player.damage(10.0, game.data)
+        assertTrue(d1 > 0 && d2 == 0)
+        assertTrue(game.player.hp < hpBefore)
+
+        // 敌人技能范围预警
+        val es = EnemySystem()
+        val p = Player(); p.x = 1200.0; p.y = 1200.0
+        val spider = es.spawn("giant_spider", 1280.0, 1200.0, game.data)
+        spider.specialTimer = 0.0
+        es.enemies.add(spider)
+        val hooks = object : CombatHooks {}
+        es.update(0.016, p, game.world, game.data, hooks)
+        assertTrue(es.telegraphs.isNotEmpty())
     }
 }

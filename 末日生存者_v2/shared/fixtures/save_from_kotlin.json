@@ -4,7 +4,7 @@
     "seed": "kt-integration",
     "day": 1,
     "level": 1,
-    "storyTitle": "残阳纪事"
+    "storyTitle": "长夜纪事"
   },
   "clock": {
     "dayLength": 240,
@@ -199,21 +199,103 @@
       }
     }
   },
-  "farm": [],
+  "farm": [
+    {
+      "id": 1,
+      "locationId": "starting_area",
+      "cropId": "",
+      "stage": 0,
+      "daysInStage": 0,
+      "watered": false,
+      "weeds": 0
+    },
+    {
+      "id": 2,
+      "locationId": "starting_area",
+      "cropId": "",
+      "stage": 0,
+      "daysInStage": 0,
+      "watered": false,
+      "weeds": 0
+    },
+    {
+      "id": 3,
+      "locationId": "starting_area",
+      "cropId": "",
+      "stage": 0,
+      "daysInStage": 0,
+      "watered": false,
+      "weeds": 0
+    },
+    {
+      "id": 4,
+      "locationId": "abandoned_farm",
+      "cropId": "",
+      "stage": 0,
+      "daysInStage": 0,
+      "watered": false,
+      "weeds": 0
+    },
+    {
+      "id": 5,
+      "locationId": "abandoned_farm",
+      "cropId": "",
+      "stage": 0,
+      "daysInStage": 0,
+      "watered": false,
+      "weeds": 0
+    },
+    {
+      "id": 6,
+      "locationId": "abandoned_farm",
+      "cropId": "",
+      "stage": 0,
+      "daysInStage": 0,
+      "watered": false,
+      "weeds": 0
+    },
+    {
+      "id": 7,
+      "locationId": "farmhouse",
+      "cropId": "",
+      "stage": 0,
+      "daysInStage": 0,
+      "watered": false,
+      "weeds": 0
+    },
+    {
+      "id": 8,
+      "locationId": "farmhouse",
+      "cropId": "",
+      "stage": 0,
+      "daysInStage": 0,
+      "watered": false,
+      "weeds": 0
+    },
+    {
+      "id": 9,
+      "locationId": "farmhouse",
+      "cropId": "",
+      "stage": 0,
+      "daysInStage": 0,
+      "watered": false,
+      "weeds": 0
+    }
+  ],
   "story": {
     "generated": [
       {
-        "id": "gen_157c4548",
-        "title": "残阳纪事",
+        "id": "gen_7506018e",
+        "title": "长夜纪事",
         "author": "剧情生成器",
         "category": "生成剧情",
-        "summary": "灾难后的第一天，阳光穿过灰云落在营地帐篷上。幸存者们相信，只要火堆不灭，日子总能",
-        "content": "【开端】\n灾难后的第一天，阳光穿过灰云落在营地帐篷上。幸存者们相信，只要火堆不灭，日子总能继续。\n\n【发展】\n你在废墟里找到一张被雨水泡烂的地图，上面用红笔圈出了研究所的位置。\n\n【支线】\n你发现了一串不属于营地的脚印，它们一直延伸到河边。\n\n【高潮】\n灰烬高地上，辐射结晶在暮色里泛着冷光。你意识到，真相就埋在那片发光的土地下面。\n\n【结局】\n你把找到的资料带回营地。篝火旁，人们第一次露出了笑容。\n\n",
+        "summary": "清晨的空气里带着草木味。你醒来时，营地外传来久违的鸟鸣，仿佛旧世界只是做了一场很",
+        "content": "【开端】\n清晨的空气里带着草木味。你醒来时，营地外传来久违的鸟鸣，仿佛旧世界只是做了一场很长的梦。\n\n【发展】\n夜里，营地的警报器突然响了两声，又归于沉寂。\n\n【支线】\n你发现了一串不属于营地的脚印，它们一直延伸到河边。\n\n【高潮】\n你顺着线索找到了研究所入口。门后传来低沉的咆哮，红色的应急灯一闪一灭。\n\n【结局】\n你把找到的资料带回营地。篝火旁，人们第一次露出了笑容。\n\n",
         "paragraphs": [
-          "灾难后的第一天，阳光穿过灰云落在营地帐篷上。幸存者们相信，只要火堆不灭，日子总能继续。",
-          "你在废墟里找到一张被雨水泡烂的地图，上面用红笔圈出了研究所的位置。",
+          "清晨的空气里带着草木味。你醒来时，营地外传来久违的鸟鸣，仿佛旧世界只是做了一场很长的梦。",
+          "夜里，营地的警报器突然响了两声，又归于沉寂。",
           "你发现了一串不属于营地的脚印，它们一直延伸到河边。",
-          "灰烬高地上，辐射结晶在暮色里泛着冷光。你意识到，真相就埋在那片发光的土地下面。",
+          "你顺着线索找到了研究所入口。门后传来低沉的咆哮，红色的应急灯一闪一灭。",
           "你把找到的资料带回营地。篝火旁，人们第一次露出了笑容。"
         ],
         "chapterTitles": [
@@ -235,7 +317,7 @@
       }
     ],
     "submissions": [],
-    "activeStoryId": "gen_157c4548",
+    "activeStoryId": "gen_7506018e",
     "unlocked": [
       "core_whisper",
       "river_pulse",
@@ -253,6 +335,7 @@
     "audio": true,
     "haptics": true
   },
+  "selectedCrop": "rice",
   "flags": {
     "labLooted": false,
     "metNpcs": [],
@@ -262,5 +345,5 @@
   "npcMemory": {},
   "format": "doomsday-survivor-save",
   "version": 2,
-  "savedAt": 1797629924
+  "savedAt": 1797677398
 }

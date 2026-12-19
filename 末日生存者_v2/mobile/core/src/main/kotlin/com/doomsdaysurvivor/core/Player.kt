@@ -16,6 +16,7 @@ class Player {
     var attackCooldown: Double = 0.0
     var attackTimer: Double = 0.0
     var hitFlash: Double = 0.0
+    var invuln: Double = 0.0
 
     var hp: Double = 100.0
     var maxHp: Double = 100.0
@@ -162,9 +163,11 @@ class Player {
     }
 
     fun damage(amount: Double, data: GameData): Int {
+        if (invuln > 0.0) return 0
         val reduced = max(1.0, amount - defense(data) * 0.5)
         hp = max(0.0, hp - reduced)
         hitFlash = 0.25
+        invuln = 0.45
         if (hp <= 0.0) alive = false
         return reduced.roundToInt()
     }
@@ -173,6 +176,7 @@ class Player {
         attackCooldown = max(0.0, attackCooldown - dt)
         attackTimer = max(0.0, attackTimer - dt)
         hitFlash = max(0.0, hitFlash - dt)
+        invuln = max(0.0, invuln - dt)
         fatigue = min(maxFatigue, fatigue + (if (isNight) 0.25 else 0.12) * dt)
         var radRate = 0.0
         if (weather == "radstorm") radRate += 0.7

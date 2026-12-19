@@ -219,6 +219,22 @@ class GameData {
             }
         }
         for (e in enemies.values) for (key in e.lootTable.keys) ensure(key, key, "material")
+        fun ensureAmmo(id: String, name: String) {
+            ensure(id, name, "ammo")
+            items[id] = items[id]!!.copy(description = "枪械/弓使用的弹药", weight = 0.02, value = 1.0, stackable = true, maxStack = 99)
+        }
+        ensureAmmo("ammo_9mm", "9mm 子弹")
+        ensureAmmo("ammo_shells", "霰弹")
+        ensureAmmo("ammo_556", "5.56mm 子弹")
+        fun addRecipe(id: String, name: String, mats: Map<String, Int>, prods: Map<String, Int>, exp: Int) {
+            if (recipes.containsKey(id)) return
+            recipes[id] = RecipeDef(id = id, name = name, category = "crafting", description = "制作弹药",
+                exp = exp, materials = LinkedHashMap(mats), products = LinkedHashMap(prods))
+        }
+        addRecipe("r_ammo_9mm", "9mm 子弹 ×6", mapOf("metal" to 1, "materials" to 1), mapOf("ammo_9mm" to 6), 5)
+        addRecipe("r_ammo_shells", "霰弹 ×4", mapOf("metal" to 1, "cloth" to 1), mapOf("ammo_shells" to 4), 5)
+        addRecipe("r_ammo_556", "5.56mm 子弹 ×8", mapOf("metal" to 2, "materials" to 1), mapOf("ammo_556" to 8), 8)
+        addRecipe("r_arrow", "箭矢 ×5", mapOf("wood" to 1, "stone" to 1), mapOf("arrow" to 5), 4)
     }
 
     companion object {

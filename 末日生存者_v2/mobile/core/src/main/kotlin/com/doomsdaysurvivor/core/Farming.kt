@@ -28,6 +28,23 @@ class FarmingSystem {
         plots.clear(); nextId = 1
     }
 
+    fun seedEmptyPlots(locationIds: List<String>) {
+        for (loc in locationIds) {
+            repeat(3) {
+                val p = FarmPlot(id = nextId++, locationId = loc, cropId = "", stage = 0, daysInStage = 0, watered = false, weeds = 0)
+                plots.add(p)
+            }
+        }
+    }
+
+    fun plantAtPlot(plotId: Int, cropId: String, data: GameData): Boolean {
+        if (!data.crops.containsKey(cropId)) return false
+        val p = plots.firstOrNull { it.id == plotId } ?: return false
+        if (p.cropId.isNotEmpty()) return false
+        p.cropId = cropId; p.stage = 0; p.daysInStage = 0; p.watered = true; p.weeds = 0
+        return true
+    }
+
     fun plant(cropId: String, locationId: String, data: GameData): FarmPlot? {
         if (!data.crops.containsKey(cropId)) return null
         val p = FarmPlot(id = nextId++, locationId = locationId, cropId = cropId, stage = 0, daysInStage = 0, watered = true, weeds = 0)
@@ -50,6 +67,7 @@ class FarmingSystem {
 
     fun advanceDay(data: GameData) {
         for (p in plots) {
+            if (p.cropId.isEmpty()) continue
             if (!p.watered) continue
             p.daysInStage++
             val need = max(1, data.crops[p.cropId]?.growthDaysPerStage ?: 10)
@@ -64,6 +82,7 @@ class FarmingSystem {
 
     fun canHarvest(plotId: Int, data: GameData): Boolean {
         val p = plots.firstOrNull { it.id == plotId } ?: return false
+        if (p.cropId.isEmpty()) return false
         val c = data.crops[p.cropId] ?: return false
         return p.stage >= c.growthStages
     }
@@ -73,6 +92,7 @@ class FarmingSystem {
         val idx = plots.indexOfFirst { it.id == plotId }
         if (idx < 0) return res
         val p = plots[idx]
+        if (p.cropId.isEmpty()) return res
         val c = data.crops[p.cropId] ?: return res
         if (p.stage < c.growthStages) return res
         res.ok = true

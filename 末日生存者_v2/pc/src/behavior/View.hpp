@@ -44,6 +44,12 @@ public:
         const double T = World::TILE;
         double camX = r.camera.x;
         double camY = r.camera.y;
+        if (game.screenShake > 0.001) {
+            r.setCamera(static_cast<float>(camX + std::sin(time_ * 97.0) * game.screenShake * 16.0),
+                        static_cast<float>(camY + std::cos(time_ * 83.0) * game.screenShake * 16.0));
+            camX = r.camera.x;
+            camY = r.camera.y;
+        }
         int tx0 = static_cast<int>(std::floor((camX - r.width / 2 - T) / T));
         int tx1 = static_cast<int>(std::floor((camX + r.width / 2 + T) / T));
         int ty0 = static_cast<int>(std::floor((camY - r.height / 2 - T) / T));
@@ -116,6 +122,46 @@ public:
             r.textCentered(label, static_cast<float>(lx), static_cast<float>(ly + 70), 14, known ? Renderer::kText : Renderer::kMuted);
         }
 
+        // 农田地块（世界内可见、可互动）
+        for (int i = 0; i < static_cast<int>(game.farm.plots.size()); ++i) {
+            const FarmPlot& plot = game.farm.plots[static_cast<size_t>(i)];
+            auto pos = game.plotWorldPos(i);
+            float px = static_cast<float>(pos.first);
+            float py = static_cast<float>(pos.second);
+            if (std::fabs(px - camX) > r.width / 2 + 80 || std::fabs(py - camY) > r.height / 2 + 80) continue;
+            DrawEllipse(static_cast<int>(px), static_cast<int>(py + 10), 30, 15, Color{48, 34, 22, 255});
+            DrawEllipse(static_cast<int>(px), static_cast<int>(py + 6), 26, 12, Color{86, 60, 36, 255});
+            DrawLineEx({px - 18, py + 2}, {px + 18, py + 2}, 2.0f, Color{60, 42, 26, 200});
+            DrawLineEx({px - 18, py + 8}, {px + 18, py + 8}, 2.0f, Color{60, 42, 26, 200});
+            if (!plot.cropId.empty()) {
+                auto cit = game.data.crops.find(plot.cropId);
+                int stages = cit != game.data.crops.end() ? cit->second.growth_stages : 4;
+                float ratio = static_cast<float>(plot.stage) / static_cast<float>(std::max(1, stages));
+                Color leaf = entityColor(plot.cropId);
+                int plants = 3;
+                for (int k = 0; k < plants; ++k) {
+                    float sx = px - 14.0f + k * 14.0f;
+                    float sy = py + 2.0f;
+                    if (plot.stage == 0) {
+                        DrawLineEx({sx, sy + 4}, {sx, sy - 2}, 2.0f, Color{110, 170, 90, 255});
+                        DrawCircle(static_cast<int>(sx - 2), static_cast<int>(sy - 2), 3.0f, Color{120, 180, 100, 255});
+                    } else {
+                        float h = 8.0f + ratio * 16.0f;
+                        DrawLineEx({sx, sy + 4}, {sx, sy - h}, 2.5f, Color{70, 120, 60, 255});
+                        DrawCircle(static_cast<int>(sx), static_cast<int>(sy - h), 4.0f + ratio * 3.0f, leaf);
+                        if (plot.stage >= stages) DrawCircle(static_cast<int>(sx + 3), static_cast<int>(sy - h + 2), 2.5f, Color{240, 200, 80, 255});
+                    }
+                }
+            }
+            if (!plot.watered && !plot.cropId.empty()) {
+                DrawCircle(static_cast<int>(px + 18), static_cast<int>(py - 12), 2.5f, Color{100, 180, 220, 180});
+            }
+            for (int w = 0; w < plot.weeds; ++w) {
+                float wx = px - 16.0f + w * 12.0f;
+                DrawLineEx({wx, py + 12}, {wx + 3, py + 2}, 1.5f, Color{90, 130, 60, 220});
+            }
+        }
+
         // 资源点
         for (int ty = ty0 - 1; ty <= ty1 + 1; ++ty) {
             for (int tx = tx0 - 1; tx <= tx1 + 1; ++tx) {
@@ -142,12 +188,11 @@ public:
             drawEnemy(e, r);
         }
 
-        // NPC
+        // NPC（按地点分散站位 + 任务标记）
         for (const auto& [id, npc] : game.data.npcs) {
-            auto lit = game.world.locations.find(npc.location);
-            if (lit == game.world.locations.end()) continue;
-            double nx = lit->second.x * World::LOC_SCALE + 46.0;
-            double ny = lit->second.y * World::LOC_SCALE + 34.0;
+            auto pos = game.npcWorldPos(id);
+            double nx = pos.first;
+            double ny = pos.second;
             if (std::fabs(nx - camX) > r.width / 2 + 80 || std::fabs(ny - camY) > r.height / 2 + 80) continue;
             DrawEllipse(static_cast<int>(nx), static_cast<int>(ny + 12), 13, 6, Color{0, 0, 0, 80});
             DrawCircle(static_cast<int>(nx), static_cast<int>(ny), 12, Color{180, 138, 74, 255});
@@ -155,6 +200,18 @@ public:
             DrawCircle(static_cast<int>(nx + 13), static_cast<int>(ny + 5), 4, Color{255, 210, 122, 255});
             DrawCircleGradient(static_cast<int>(nx + 13), static_cast<int>(ny + 5), 26, Color{255, 200, 90, 70}, Color{255, 200, 90, 0});
             r.textCentered(npc.name, static_cast<float>(nx), static_cast<float>(ny + 20), 12, Renderer::kAccent2);
+            bool hasReady = false, hasActive = false;
+            for (const auto& qid : npc.quests) {
+                auto qit = game.quests.states.find(qid);
+                if (qit == game.quests.states.end()) continue;
+                if (qit->second.status == "ready") hasReady = true;
+                else if (qit->second.status == "active") hasActive = true;
+            }
+            if (hasReady || hasActive) {
+                std::string mark = hasReady ? "?" : "!";
+                DrawCircle(static_cast<int>(nx), static_cast<int>(ny - 36), 10, hasReady ? Color{125, 255, 176, 230} : Color{255, 210, 94, 230});
+                r.textCentered(mark, static_cast<float>(nx), static_cast<float>(ny - 45), 16, Color{26, 17, 9, 255});
+            }
         }
 
         // 玩家
@@ -170,6 +227,37 @@ public:
             else if (f.kind == "levelup") c = Color{125, 255, 176, 255};
             c.a = static_cast<unsigned char>(alpha * 255);
             r.textCentered(f.text, static_cast<float>(f.x), static_cast<float>(f.y), 16, c);
+        }
+
+        // 敌人范围预警
+        for (const auto& tg : game.enemies.telegraphs) {
+            float tx = static_cast<float>(tg.x);
+            float ty = static_cast<float>(tg.y);
+            float ratio = 1.0f - static_cast<float>(tg.timer / std::max(0.01, tg.maxTimer));
+            DrawCircle(static_cast<int>(tx), static_cast<int>(ty), static_cast<float>(tg.radius), Color{255, 60, 40, 38});
+            DrawCircle(static_cast<int>(tx), static_cast<int>(ty), static_cast<float>(tg.radius * ratio), Color{255, 60, 40, 70});
+            DrawCircleLines(static_cast<int>(tx), static_cast<int>(ty), static_cast<float>(tg.radius), Color{255, 90, 70, 200});
+        }
+        // 粒子与弹道
+        for (const auto& pt : game.particles) {
+            float alpha = static_cast<float>(pt.life / std::max(0.01, pt.maxLife));
+            Color c = Color{255, 220, 160, 255};
+            if (pt.kind == "blood") c = Color{190, 40, 32, 255};
+            else if (pt.kind == "muzzle") c = Color{255, 220, 120, 255};
+            else if (pt.kind == "leaf") c = Color{110, 190, 90, 255};
+            else if (pt.kind == "blast") c = Color{255, 140, 50, 255};
+            else if (pt.kind == "death") c = Color{120, 30, 30, 255};
+            else if (pt.kind == "blink") c = Color{180, 140, 255, 255};
+            else if (pt.kind == "warn") c = Color{255, 210, 94, 255};
+            c.a = static_cast<unsigned char>(std::clamp(alpha, 0.0f, 1.0f) * 255);
+            DrawCircle(static_cast<int>(pt.x), static_cast<int>(pt.y), static_cast<float>(pt.size), c);
+        }
+        for (const auto& tr : game.tracers) {
+            float alpha = static_cast<float>(tr.life / std::max(0.01, tr.maxLife));
+            Color c = tr.kind == "shell" ? Color{255, 170, 80, 255} : (tr.kind == "arrow" ? Color{230, 210, 160, 255} : Color{255, 236, 150, 255});
+            c.a = static_cast<unsigned char>(std::clamp(alpha, 0.0f, 1.0f) * 255);
+            DrawLineEx({static_cast<float>(tr.x1), static_cast<float>(tr.y1)}, {static_cast<float>(tr.x2), static_cast<float>(tr.y2)}, 2.5f, c);
+            DrawCircle(static_cast<int>(tr.x2), static_cast<int>(tr.y2), 3.0f, c);
         }
 
         // 交互提示
@@ -264,6 +352,15 @@ private:
         Color eye = e.boss ? Color{255, 75, 58, 255} : Color{255, 230, 109, 255};
         DrawCircle(static_cast<int>(x + ex - std::sin(static_cast<float>(e.dir)) * 5), static_cast<int>(y + ey + std::cos(static_cast<float>(e.dir)) * 5), 2.5f, eye);
         DrawCircle(static_cast<int>(x + ex + std::sin(static_cast<float>(e.dir)) * 5), static_cast<int>(y + ey - std::cos(static_cast<float>(e.dir)) * 5), 2.5f, eye);
+        if (e.windupTimer > 0.0) {
+            float t = static_cast<float>(e.windupTimer / 0.32);
+            DrawCircleLines(static_cast<int>(x), static_cast<int>(y), e.radius + 14.0f, Color{255, 80, 60, static_cast<unsigned char>(120 + 120 * (1.0f - t))});
+            DrawRing({x, y}, e.radius + 8.0f, e.radius + 12.0f, 0, 360, 24, Color{255, 80, 60, static_cast<unsigned char>(180 * (1.0f - t))});
+            r.textCentered("!", x, y - e.radius - 42.0f, 20.0f, Color{255, 90, 70, 255});
+        }
+        if (e.staggerTimer > 0.0) {
+            DrawCircleLines(static_cast<int>(x), static_cast<int>(y), e.radius + 6.0f, Color{255, 255, 200, 160});
+        }
         if (e.hp < e.maxHp || e.aggro) {
             float w = e.boss ? 64.0f : 34.0f;
             DrawRectangle(static_cast<int>(x - w / 2), static_cast<int>(y - e.radius - 14), static_cast<int>(w), 5, Color{0, 0, 0, 140});

@@ -82,17 +82,17 @@ class WildlifeSystem {
         animals.removeAll { it.dead }
     }
 
-    fun playerAttack(player: Player, data: GameData, hooks: CombatHooks): Boolean {
+    fun playerAttack(player: Player, data: GameData, hooks: CombatHooks, angleRange: Double = 1.25, range: Double = 82.0): Boolean {
         var hitAny = false
         for (a in animals) {
             val dx = a.x - player.x
             val dy = a.y - player.y
             val dist = hypot(dx, dy)
-            if (dist > 82.0 + a.radius) continue
+            if (dist > range + a.radius) continue
             var diff = atan2(dy, dx) - player.dir
             while (diff > 3.14159265) diff -= 6.2831853
             while (diff < -3.14159265) diff += 6.2831853
-            if (abs(diff) > 1.25) continue
+            if (abs(diff) > angleRange) continue
             hitAny = true
             val dmg = player.attackPower(data) * (0.85 + NoiseUtil.rand01(rng) * 0.3)
             a.hp -= dmg

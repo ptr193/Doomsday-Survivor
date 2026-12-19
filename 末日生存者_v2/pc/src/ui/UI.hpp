@@ -58,7 +58,7 @@ public:
                "交谈 探索 休息 采集 问候 打听消息 聊故事 夜间话题 告别 治疗 治疗辐射 任务 交易 购买 出售 广播 钓鱼指导 耕作建议 武器训练 冥想 训练 地图信息 情报 生存技巧 安全提示 地点提示 烹饪 研究 修理 制作服务 科技物品 "
                "接受治疗生命与体力已恢复 辐射已被清除 金币不足 任务已记录 完成服务 购买了 出售了 获得 发现新地点 发现新地形 故事书解锁 任务可领取 领取任务奖励 "
                "你倒下了 废土不会记住每一个名字 在营地醒来 读取自动存档 返回标题 你从营地醒来 "
-               "WASD移动 鼠标左键点击行走 右键或空格攻击 E互动 F快捷恢复 Tab背包 C制作 Q任务 B故事书 M地图 Esc菜单 "
+               "WASD移动 鼠标左键点击行走 右键或空格攻击 E互动 F快捷恢复 Tab背包 C制作 Q任务 B故事书 M地图 Esc菜单 按住右键或空格连续攻击 武器 弹药 空手 弹药不足 首领 冲锋 范围攻击 咆哮 闪现 闪避 阶段 种植 收获 浇水 除草 查看农田 选择 已选择 作物正在生长 请选择要种植的作物 9mm子弹 霰弹 5.56mm子弹 箭矢 空地 移动 攻击 互动 恢复 "
                "编号 名称 数量 描述 状态 进度 奖励 材料 产物 所需材料 拥有 目标 前置 分类 难度 "
                "第一 二 三 四 五 六 七 八 九 十 百 千 万 零 一二三四五六七八九 ";
     }
@@ -314,6 +314,26 @@ public:
             }
             qy += 4.0f * s;
             if (++shown >= 2 || qy > qcard.y + qcard.height - 14.0f * s) break;
+        }
+
+        // 武器与弹药
+        std::string winfo = "武器：" + game.weaponInfo();
+        float ww = r.textWidth(winfo, 13.0f * s) + 22.0f * s;
+        DrawRectangleRounded({r.width / 2.0f - ww / 2.0f, r.height - 86.0f * s, ww, 26.0f * s}, 0.4f, 6, Color{20, 16, 12, 220});
+        r.textCentered(winfo, r.width / 2.0f, r.height - 81.0f * s, 13.0f * s, Renderer::kAccent2);
+
+        // 首领血条
+        const EnemyInstance* boss = nullptr;
+        for (const auto& e : game.enemies.enemies) {
+            if (e.boss && e.aggro && !e.dead) { boss = &e; break; }
+        }
+        if (boss) {
+            float bw2 = 360.0f * s;
+            float bx2 = r.width / 2.0f - bw2 / 2.0f;
+            float by2 = 48.0f * s;
+            DrawRectangleRounded({bx2 - 10.0f * s, by2 - 4.0f * s, bw2 + 20.0f * s, 34.0f * s}, 0.25f, 6, Color{20, 12, 10, 230});
+            r.textCentered(boss->name + "  Lv." + std::to_string(boss->level) + "  阶段 " + std::to_string(boss->phase), r.width / 2.0f, by2 - 1.0f * s, 13.0f * s, Color{255, 180, 160, 255});
+            r.bar({bx2, by2 + 19.0f * s, bw2, 7.0f * s}, static_cast<float>(boss->hp / std::max(1.0, boss->maxHp)), Color{255, 90, 60, 255});
         }
 
         // 底部快捷栏
@@ -855,28 +875,35 @@ public:
         }
         for (const auto& p : game.farm.plots) {
             auto cit = game.data.crops.find(p.cropId);
-            std::string cname = cit != game.data.crops.end() ? cit->second.name : p.cropId;
+            std::string cname = p.cropId.empty() ? "空地块" : (cit != game.data.crops.end() ? cit->second.name : p.cropId);
             int stages = cit != game.data.crops.end() ? cit->second.growth_stages : 4;
             Rectangle card{x, y, w, 56.0f * s};
             r.panel(card, Color{20, 16, 12, 150});
-            r.text(cname + "  阶段 " + std::to_string(p.stage) + "/" + std::to_string(stages) + (p.watered ? " · 已浇水" : " · 缺水") + (p.weeds > 0 ? " · 杂草 " + std::to_string(p.weeds) : ""),
-                   x + 12.0f * s, y + 8.0f * s, 13.0f * s, Renderer::kText);
+            std::string line = p.cropId.empty() ? ("空地块 · 可直接种植 " + (game.data.crops.count(game.selectedCrop) ? game.data.crops.at(game.selectedCrop).name : game.selectedCrop))
+                : (cname + "  阶段 " + std::to_string(p.stage) + "/" + std::to_string(stages) + (p.watered ? " · 已浇水" : " · 缺水") + (p.weeds > 0 ? " · 杂草 " + std::to_string(p.weeds) : ""));
+            r.text(line, x + 12.0f * s, y + 8.0f * s, 13.0f * s, Renderer::kText);
             r.text("地块 #" + std::to_string(p.id) + " · " + p.locationId, x + 12.0f * s, y + 30.0f * s, 10.5f * s, Renderer::kMuted);
-            if (btn(r, {x + w - 310.0f * s, y + 12.0f * s, 76.0f * s, 32.0f * s}, "浇水", !p.watered, false, 12.0f * s)) game.waterPlot(p.id);
-            if (btn(r, {x + w - 226.0f * s, y + 12.0f * s, 76.0f * s, 32.0f * s}, "除草", p.weeds > 0, false, 12.0f * s)) game.removeWeedsAt(p.id);
-            bool canH = game.farm.canHarvest(p.id, game.data);
-            if (btn(r, {x + w - 142.0f * s, y + 12.0f * s, 76.0f * s, 32.0f * s}, "收获", canH, canH, 12.0f * s)) game.harvestPlot(p.id);
+            if (p.cropId.empty()) {
+                if (btn(r, {x + w - 100.0f * s, y + 12.0f * s, 84.0f * s, 32.0f * s}, "种植", true, true, 12.0f * s)) game.plantSelectedAtPlot(p.id);
+            } else {
+                if (btn(r, {x + w - 310.0f * s, y + 12.0f * s, 76.0f * s, 32.0f * s}, "浇水", !p.watered, false, 12.0f * s)) game.waterPlot(p.id);
+                if (btn(r, {x + w - 226.0f * s, y + 12.0f * s, 76.0f * s, 32.0f * s}, "除草", p.weeds > 0, false, 12.0f * s)) game.removeWeedsAt(p.id);
+                bool canH = game.farm.canHarvest(p.id, game.data);
+                if (btn(r, {x + w - 142.0f * s, y + 12.0f * s, 76.0f * s, 32.0f * s}, "收获", canH, canH, 12.0f * s)) game.harvestPlot(p.id);
+            }
             y += 64.0f * s;
         }
         y += 8.0f * s;
         r.text("种植作物（当前地点：" + game.player.currentLocation + "）", x, y, 14.0f * s, Renderer::kAccent2);
         y += 26.0f * s;
         for (const auto& [cid, crop] : game.data.crops) {
+            bool sel = game.selectedCrop == cid;
             Rectangle card{x, y, w, 54.0f * s};
-            r.panel(card, Color{20, 16, 12, 150});
-            r.text(crop.name + " · " + crop.type, x + 12.0f * s, y + 7.0f * s, 13.0f * s, Renderer::kText);
+            r.panel(card, sel ? Color{54, 40, 26, 180} : Color{20, 16, 12, 150}, sel ? Renderer::kAccent : Renderer::kBorder);
+            r.text(crop.name + " · " + crop.type + (sel ? " · 已选择" : ""), x + 12.0f * s, y + 7.0f * s, 13.0f * s, Renderer::kText);
             r.text(crop.description + " · 种子 " + std::to_string(crop.seed_cost) + " 金 · 每阶段 " + std::to_string(crop.growth_days_per_stage) + " 天", x + 12.0f * s, y + 28.0f * s, 10.5f * s, Renderer::kMuted);
-            if (btn(r, {x + w - 100.0f * s, y + 10.0f * s, 84.0f * s, 32.0f * s}, "种植", game.player.money >= crop.seed_cost, false, 12.0f * s)) game.plantCrop(cid, game.player.currentLocation);
+            if (btn(r, {x + w - 190.0f * s, y + 10.0f * s, 76.0f * s, 32.0f * s}, sel ? "已选择" : "选择", !sel, false, 12.0f * s)) game.selectCrop(cid);
+            if (btn(r, {x + w - 106.0f * s, y + 10.0f * s, 90.0f * s, 32.0f * s}, "种植", game.player.money >= crop.seed_cost, false, 12.0f * s)) game.plantCrop(cid, game.player.currentLocation);
             y += 62.0f * s;
         }
     }
@@ -933,8 +960,9 @@ public:
     void panelHelp(Game& game, Renderer& r, float s, float x, float y, float w) {
         (void)game;
         std::string text =
-            "操作：WASD / 方向键移动（Shift 冲刺）；鼠标左键点击地面自动行走；右键或空格攻击（朝鼠标方向）；E 互动；F 快捷恢复；Tab/I 背包；C 制作；Q 任务；B 故事书；M 地图；Esc 菜单。\n\n"
-            "玩法循环：探索地点 → 采集资源 → 制作武器/护甲/药品 → 击败变异生物与 BOSS → 完成任务领取奖励 → 在营地休息保存。\n\n"
+            "操作：WASD / 方向键移动（Shift 冲刺）；鼠标左键点击地面自动行走；按住右键或空格朝鼠标方向连续攻击（近战弧光 / 远程弹道）；E 互动（采集、交谈、探索、农田种植/浇水/除草/收获）；F 快捷恢复；Tab/I 背包；C 制作；Q 任务；B 故事书；M 地图；Esc 菜单。\n\n"
+            "战斗：装备近战或远程武器（手枪/霰弹枪/突击步枪/弓，远程消耗弹药）；敌人攻击前有红色前摇与范围预警圈，注意走位躲避；受击后有短暂无敌帧；击败敌人获得经验与掉落，BOSS 分阶段并显示顶部血条。\n\n"
+            "玩法循环：探索地点 → 采集资源 → 制作武器/护甲/药品/弹药 → 击败变异生物与 BOSS → 完成任务领取奖励 → 在世界农田地块种植作物 → 在营地休息保存。\n\n"
             "世界：每个存档由种子生成独立地图，柏林噪音决定地形、天气、温度与资源；地形与资源来自 v1.9.1 全部内容（90 件物品、22 种敌人、30 个配方、13 个任务、15 个 NPC、9 种地形、11 种作物、11 种野生动物、16 篇官方故事）。\n\n"
             "特色系统：故事书（官方故事 / 剧情生成器 / 玩家投稿 / MOD 故事）；剧情生成器支持事前生成与实时续写，可调好坏、明暗、丰富度、恐怖元素、适应走向；MOD 为 JSON 数据包，放在 assets/mods/ 导入即用。\n\n"
             "存档：自动存档 + 3 个手动槽位，JSON 格式与手机端完全一致，可互相拷贝读取。";

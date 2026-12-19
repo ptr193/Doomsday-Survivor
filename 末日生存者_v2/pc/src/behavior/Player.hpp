@@ -24,6 +24,7 @@ public:
     double attackCooldown = 0.0;
     double attackTimer = 0.0;
     double hitFlash = 0.0;
+    double invuln = 0.0;
 
     double hp = 100.0, maxHp = 100.0;
     double stamina = 100.0, maxStamina = 100.0;
@@ -199,9 +200,11 @@ public:
     }
 
     int damage(double amount, const GameData& data) {
+        if (invuln > 0.0) return 0;
         double reduced = std::max(1.0, amount - defense(data) * 0.5);
         hp = std::max(0.0, hp - reduced);
         hitFlash = 0.25;
+        invuln = 0.45;
         if (hp <= 0.0) alive = false;
         return static_cast<int>(std::round(reduced));
     }
@@ -210,6 +213,7 @@ public:
         attackCooldown = std::max(0.0, attackCooldown - dt);
         attackTimer = std::max(0.0, attackTimer - dt);
         hitFlash = std::max(0.0, hitFlash - dt);
+        invuln = std::max(0.0, invuln - dt);
         // 疲劳：夜晚/移动缓慢增加
         fatigue = std::min(maxFatigue, fatigue + (isNight ? 0.25 : 0.12) * dt);
         // 辐射：辐射风暴与灰烬荒原
