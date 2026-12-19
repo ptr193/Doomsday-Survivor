@@ -17,6 +17,10 @@ class Player {
     var attackTimer: Double = 0.0
     var hitFlash: Double = 0.0
     var invuln: Double = 0.0
+    var dodgeTimer: Double = 0.0
+    var dodgeCooldown: Double = 0.0
+    var dodgeDirX: Double = 0.0
+    var dodgeDirY: Double = 0.0
 
     var hp: Double = 100.0
     var maxHp: Double = 100.0
@@ -177,6 +181,8 @@ class Player {
         attackTimer = max(0.0, attackTimer - dt)
         hitFlash = max(0.0, hitFlash - dt)
         invuln = max(0.0, invuln - dt)
+        dodgeCooldown = max(0.0, dodgeCooldown - dt)
+        dodgeTimer = max(0.0, dodgeTimer - dt)
         fatigue = min(maxFatigue, fatigue + (if (isNight) 0.25 else 0.12) * dt)
         var radRate = 0.0
         if (weather == "radstorm") radRate += 0.7

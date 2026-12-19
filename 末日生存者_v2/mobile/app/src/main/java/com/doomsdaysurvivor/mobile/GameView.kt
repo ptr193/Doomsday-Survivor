@@ -517,6 +517,31 @@ class GameView(
             }
         }
 
+        // 世界补给箱
+        for (cont in game.containers) {
+            val cx = cont.x.toFloat(); val cy = cont.y.toFloat()
+            if (abs(cx - camX) > vw / 2 + 70 || abs(cy - camY) > vh / 2 + 70) continue
+            paint.style = Paint.Style.FILL
+            if (!cont.searched) {
+                val pulse = 0.5f + sin(timeSec * 3.5 + cont.id).toFloat() * 0.25f
+                paint.color = Color.argb((28 + pulse * 28).toInt(), 255, 210, 94)
+                c.drawCircle(cx, cy, (24f + pulse * 5f) * s, paint)
+            }
+            paint.color = 0x46000000
+            c.drawOval(RectF(cx - 20f * s, cy + 4f * s, cx + 20f * s, cy + 20f * s), paint)
+            fillRound(c, RectF(cx - 17f * s, cy - 12f * s, cx + 17f * s, cy + 14f * s), 4f * s, if (cont.searched) 0xFF564838.toInt() else 0xFF846036.toInt())
+            strokeRound(c, RectF(cx - 17f * s, cy - 12f * s, cx + 17f * s, cy + 14f * s), 4f * s, 0xFF3A2A1A.toInt(), 2f * s)
+            stroke.color = 0xDC3A2A1A.toInt(); stroke.strokeWidth = 2f * s
+            c.drawLine(cx - 17f * s, cy - 2f * s, cx + 17f * s, cy - 2f * s, stroke)
+            paint.color = if (cont.searched) 0xFF5A5046.toInt() else 0xFFDCB45A.toInt()
+            c.drawRect(cx - 5f * s, cy - 6f * s, cx + 5f * s, cy + 2f * s, paint)
+            if (cont.searched) {
+                stroke.color = 0xDC968C78.toInt(); stroke.strokeWidth = 2.5f * s
+                c.drawLine(cx - 7f * s, cy + 4f * s, cx - 1f * s, cy + 10f * s, stroke)
+                c.drawLine(cx - 1f * s, cy + 10f * s, cx + 9f * s, cy - 2f * s, stroke)
+            }
+        }
+
         // 世界拾取物（战利品 / 故事残页）
         for (pk in game.pickups) {
             val px = pk.x.toFloat(); val py = pk.y.toFloat()
@@ -621,6 +646,22 @@ class GameView(
         for (e in game.enemies.enemies) {
             if (abs(e.x - camX) > vw / 2 + 120 || abs(e.y - camY) > vh / 2 + 120) continue
             drawEnemy(c, e)
+        }
+
+        // 自动瞄准目标标记
+        val target = game.nearestEnemyInRange(24.0)
+        if (target != null) {
+            val tx = target.x.toFloat(); val ty = target.y.toFloat()
+            val rr = (target.radius + 12.0).toFloat() * s
+            val rot = timeSec.toFloat() * 1.8f
+            stroke.color = Color.argb(220, 255, 120, 70); stroke.strokeWidth = 3f * s
+            for (k in 0 until 4) {
+                val a0 = rot + k * 1.5707963f
+                c.drawArc(RectF(tx - rr, ty - rr, tx + rr, ty + rr), Math.toDegrees(a0.toDouble()).toFloat(), 40f, false, stroke)
+            }
+            stroke.strokeWidth = 2f * s
+            c.drawLine(tx - rr - 8f * s, ty, tx - rr - 2f * s, ty, stroke)
+            c.drawLine(tx + rr + 2f * s, ty, tx + rr + 8f * s, ty, stroke)
         }
 
         // NPC（按地点分散站位 + 任务标记）
@@ -1119,11 +1160,17 @@ class GameView(
         circleButton(c, attackX, attackY, 50f * s, "攻击", 17f * s, 0xFFC9722C.toInt(), 0xFFFF9E5A.toInt(), 0xFF1C1008.toInt()) {
             game.attackAutoAim()
         }
-        circleButton(c, vw - 188f * s, vh - 78f * s, 34f * s, "互动", 13f * s, 0xF22A2018.toInt(), 0x73C49A62.toInt(), COL_TEXT) {
+        circleButton(c, vw - 188f * s, vh - 78f * s, 34f * s, game.interactShortLabel(), 13f * s, 0xF22A2018.toInt(), 0x73C49A62.toInt(), COL_TEXT) {
             game.interact()
         }
         circleButton(c, vw - 94f * s, vh - 232f * s, 32f * s, "恢复", 12f * s, 0xF22A2018.toInt(), 0x73C49A62.toInt(), COL_TEXT) {
             game.quickHeal()
+        }
+        circleButton(c, vw - 190f * s, vh - 232f * s, 30f * s, "换武器", 11f * s, 0xF22A2018.toInt(), 0x73C49A62.toInt(), COL_TEXT) {
+            game.cycleWeapon()
+        }
+        circleButton(c, vw - 190f * s, vh - 164f * s, 30f * s, "闪避", 12f * s, 0xF22A2018.toInt(), 0x73C49A62.toInt(), COL_TEXT) {
+            game.dodge()
         }
     }
 
@@ -1840,7 +1887,7 @@ class GameView(
     }
 
     private fun panelHelp(c: Canvas, body: RectF) {
-        val text = "操作：左下虚拟摇杆移动（推到底自动冲刺）；点击地面自动行走；右下「攻击」按住可连续攻击并自动朝向最近敌人（近战弧光 / 远程弹道），「互动」采集/交谈/探索/休息/农田种植浇水除草收获，「恢复」快捷使用物品；底部栏打开背包/制作/任务/故事/地图/农田/菜单。\n\n" +
+        val text = "操作：左下虚拟摇杆移动（推到底自动冲刺）；点击地面自动行走；右下「攻击」按住可连续攻击并自动朝向最近敌人（近战弧光 / 远程弹道），「互动」根据附近目标变为交谈/采集/探索/休息/农田/设施/搜索，「恢复」快捷使用物品，「换武器」切换背包武器，「闪避」翻滚躲避并短暂无敌；1-4 快捷物品可点击；底部栏打开背包/制作/任务/故事/地图/农田/菜单。\n\n" +
             "战斗：装备近战或远程武器（手枪/霰弹枪/突击步枪/弓，远程消耗弹药）；敌人攻击前有前摇与红色范围预警圈，注意走位躲避；受击后有短暂无敌帧；BOSS 分阶段并显示顶部血条。\n\n" +
             "玩法循环：探索地点 → 采集资源 → 制作武器/护甲/药品/弹药 → 击败变异生物与 BOSS → 完成任务领取奖励 → 在世界农田地块种植作物 → 回营地休息保存。\n\n" +
             "世界：每个存档由种子生成独立地图，柏林噪音决定地形、天气、温度与资源；地形与资源来自原版全部内容（90 件物品、22 种敌人、30 个配方、13 个任务、15 个 NPC、9 种地形、11 种作物、11 种野生动物、16 篇官方故事）。\n\n" +

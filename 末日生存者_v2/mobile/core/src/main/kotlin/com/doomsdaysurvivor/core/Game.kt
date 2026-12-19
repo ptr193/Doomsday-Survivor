@@ -22,6 +22,10 @@ data class ParticleMsg(
     var life: Double = 0.5, var maxLife: Double = 0.5, var size: Double = 3.0, var kind: String = "spark",
 )
 
+data class ContainerMsg(
+    var id: Int, var locationId: String, var x: Double, var y: Double, var searched: Boolean = false,
+)
+
 data class PickupMsg(
     var id: Int, var kind: String, var targetId: String, var count: Int, var x: Double, var y: Double,
 )
@@ -49,6 +53,7 @@ data class Interactable(
         const val REST = 4
         const val FARM = 5
         const val STATION = 6
+        const val CONTAINER = 7
     }
 }
 
@@ -93,6 +98,10 @@ class Game {
     val pickups = ArrayList<PickupMsg>()
     var nextPickupId: Int = 1
     var stepTimer: Double = 0.0
+    val containers = ArrayList<ContainerMsg>()
+    var nextContainerId: Int = 1
+    var lastMoveX: Double = 1.0
+    var lastMoveY: Double = 0.0
     val settings = linkedMapOf("audio" to true, "haptics" to true)
     val rng = uintArrayOf(1234567u)
     var assetRoot: String = "assets"
@@ -173,6 +182,8 @@ class Game {
         enemies.reset()
         wildlife.reset()
         particles.clear(); tracers.clear(); pickups.clear(); nextPickupId = 1; stepTimer = 0.0
+        lastMoveX = 1.0; lastMoveY = 0.0
+        initContainers()
         screenShake = 0.0; selectedCrop = "rice"
         metNpcs.clear()
         npcMemory.clear()
@@ -226,7 +237,15 @@ class Game {
         var vx = axisX.toDouble()
         var vy = axisY.toDouble()
         var moving = false
-        if (abs(axisX) > 0.01f || abs(axisY) > 0.01f) {
+        val dodging = player.dodgeTimer > 0.0
+        if (dodging) {
+            vx = player.dodgeDirX; vy = player.dodgeDirY
+            speed = 430.0
+            moving = true
+            player.hasTarget = false
+            stepTimer -= dt
+            if (stepTimer <= 0.0) { stepTimer = 0.05; addParticle(player.x, player.y + 8.0, "dust") }
+        } else if (abs(axisX) > 0.01f || abs(axisY) > 0.01f) {
             player.hasTarget = false
             val mag = hypot(vx, vy)
             if (mag > 1.0) { vx /= mag; vy /= mag }
@@ -239,19 +258,25 @@ class Game {
             else { vx = dx / dist; vy = dy / dist; moving = true }
         }
         if (moving) {
-            if (sprint && player.stamina > 1.0) {
+            if (sprint && !dodging && player.stamina > 1.0) {
                 speed *= 1.5
                 player.stamina = max(0.0, player.stamina - 18.0 * dt)
+            }
+            if (!dodging) {
+                val mag = hypot(vx, vy)
+                if (mag > 0.01) { lastMoveX = vx / mag; lastMoveY = vy / mag }
             }
             player.x = (player.x + vx * speed * dt).coerceIn(20.0, World.WORLD_W - 20.0)
             player.y = (player.y + vy * speed * dt).coerceIn(20.0, World.WORLD_H - 20.0)
             player.dir = atan2(vy, vx)
             player.moving = true
             player.walkPhase += dt * 12.0
-            stepTimer -= dt
-            if (stepTimer <= 0.0) {
-                stepTimer = 0.22
-                addParticle(player.x, player.y + 10.0, "dust")
+            if (!dodging) {
+                stepTimer -= dt
+                if (stepTimer <= 0.0) {
+                    stepTimer = 0.22
+                    addParticle(player.x, player.y + 10.0, "dust")
+                }
             }
         } else {
             player.moving = false
@@ -297,6 +322,7 @@ class Game {
     fun onNewDay() {
         day = clock.day
         world.resetHarvested()
+        for (c in containers) c.searched = false
         farm.advanceDay(data)
         toast("第 $day 天开始了（${clock.season}）", "info")
         if (story.continueActive()) {
@@ -416,6 +442,80 @@ class Game {
     }
 
     // ===== 世界拾取物 / 营地设施 / 任务指引 / 快捷物品栏 =====
+    fun initContainers() {
+        containers.clear()
+        nextContainerId = 1
+        for ((id, loc) in world.locations) {
+            val bx = loc.x * World.LOC_SCALE
+            val by = loc.y * World.LOC_SCALE
+            val offs = arrayOf(doubleArrayOf(-104.0, 42.0), doubleArrayOf(100.0, -18.0))
+            for (k in 0 until 2) {
+                containers.add(ContainerMsg(nextContainerId++, id,
+                    (bx + offs[k][0]).coerceIn(30.0, World.WORLD_W - 30.0),
+                    (by + offs[k][1]).coerceIn(30.0, World.WORLD_H - 30.0)))
+            }
+        }
+    }
+
+    fun cycleWeapon() {
+        if (state != GameState.PLAYING || panel.isNotEmpty() || dialogue.active) return
+        val current = player.equipment["weapon"] ?: ""
+        val candidates = ArrayList<String>()
+        for (e in player.inventory) {
+            val def = data.items[e.id] ?: continue
+            if ((def.type == "weapon" || def.equipSlot == "weapon") && !candidates.contains(e.id)) candidates.add(e.id)
+        }
+        if (candidates.isNotEmpty()) {
+            val next = candidates.firstOrNull { it != current } ?: candidates.first()
+            val msg = player.equipItem(next, data)
+            toast("切换武器：$msg", "good")
+        } else if (current.isNotEmpty()) {
+            if (player.addItem(current, 1, data)) {
+                player.equipment["weapon"] = ""
+                toast("收起武器：空手", "info")
+            } else toast("背包已满，无法收起武器", "danger")
+        } else toast("没有可切换的武器", "info")
+    }
+
+    fun dodge() {
+        if (state != GameState.PLAYING || panel.isNotEmpty() || dialogue.active) return
+        if (player.dodgeCooldown > 0.0) return
+        if (player.stamina < 18.0) { toast("体力不足，无法闪避", "info"); return }
+        var dx = lastMoveX; var dy = lastMoveY
+        val mag = hypot(dx, dy)
+        if (mag < 0.01) { dx = cos(player.dir); dy = sin(player.dir) } else { dx /= mag; dy /= mag }
+        player.dodgeDirX = dx; player.dodgeDirY = dy
+        player.dodgeTimer = 0.28
+        player.dodgeCooldown = 0.95
+        player.stamina = max(0.0, player.stamina - 18.0)
+        player.invuln = max(player.invuln, 0.42)
+        player.hasTarget = false
+        addParticleBurst(player.x, player.y + 6.0, 6, "dust")
+        screenShake = max(screenShake, 0.06)
+    }
+
+    fun interactShortLabel(): String = when (nearestInteractable().type) {
+        Interactable.NPC -> "交谈"
+        Interactable.NODE -> "采集"
+        Interactable.LOCATION -> "探索"
+        Interactable.REST -> "休息"
+        Interactable.FARM -> "农田"
+        Interactable.STATION -> "设施"
+        Interactable.CONTAINER -> "搜索"
+        else -> "互动"
+    }
+
+    fun nearestEnemyInRange(extra: Double = 24.0): EnemyInstance? {
+        val spec = weaponSpec()
+        var bestD = spec.range + extra
+        var best: EnemyInstance? = null
+        for (e in enemies.enemies) {
+            val d = hypot(e.x - player.x, e.y - player.y) - e.radius
+            if (d < bestD) { bestD = d; best = e }
+        }
+        return best
+    }
+
     fun spawnPickup(kind: String, targetId: String, count: Int, x: Double, y: Double) {
         pickups.add(PickupMsg(nextPickupId++, kind, targetId, count,
             x.coerceIn(20.0, World.WORLD_W - 20.0), y.coerceIn(20.0, World.WORLD_H - 20.0)))
@@ -544,6 +644,9 @@ class Game {
             val pos = npcWorldPos(id)
             consider(Interactable.NPC, id, "交谈：${npc.name}", pos.first, pos.second, 82.0)
         }
+        for (c in containers) {
+            consider(Interactable.CONTAINER, c.id.toString(), if (c.searched) "已搜索的补给箱" else "搜索：补给箱", c.x, c.y, 68.0)
+        }
         for (i in farm.plots.indices) {
             val plot = farm.plots[i]
             val pos = plotWorldPos(i)
@@ -602,6 +705,29 @@ class Game {
             Interactable.STATION -> {
                 if (target.id == "workbench") panel = "crafting"
                 else if (target.id == "questboard") panel = "quests"
+            }
+            Interactable.CONTAINER -> {
+                val cid = target.id.toIntOrNull() ?: return
+                val cont = containers.firstOrNull { it.id == cid } ?: return
+                if (cont.searched) { toast("这个补给箱已经搜过了", "info"); return }
+                cont.searched = true
+                val pool = listOf("food", "water", "bandage", "cloth", "metal", "wood", "materials",
+                    "ammo_9mm", "arrow", "rare_herbs", "medicine", "electronic")
+                val drops = 2 + if (NoiseUtil.rand01(rng) < 0.45) 1 else 0
+                repeat(drops) {
+                    val itemId = pool[(NoiseUtil.rand01(rng) * pool.size).toInt() % pool.size]
+                    if (data.items.containsKey(itemId)) {
+                        val cnt = if (itemId == "ammo_9mm" || itemId == "arrow") 4 + (NoiseUtil.rand01(rng) * 5).toInt()
+                                  else 1 + (NoiseUtil.rand01(rng) * 2).toInt()
+                        spawnPickup("item", itemId, cnt, cont.x + (NoiseUtil.rand01(rng) - 0.5) * 46.0, cont.y + (NoiseUtil.rand01(rng) - 0.5) * 46.0)
+                    }
+                }
+                if (NoiseUtil.rand01(rng) < 0.3) {
+                    val st = story.official.firstOrNull { !story.read.contains(it.id) }
+                    if (st != null) spawnPickup("story", st.id, 1, cont.x + 20.0, cont.y - 16.0)
+                }
+                addParticleBurst(cont.x, cont.y, 8, "warn")
+                toast("搜索补给箱，发现物资（靠近拾取）", "good")
             }
             Interactable.FARM -> {
                 val plotId = target.id.toIntOrNull() ?: return
@@ -1086,6 +1212,7 @@ class Game {
             "story" to sj,
             "settings" to LinkedHashMap(settings),
             "selectedCrop" to selectedCrop,
+            "searchedContainers" to containers.filter { it.searched }.map { it.id },
             "flags" to Json.obj(
                 "labLooted" to labLooted, "metNpcs" to metNpcs.toList(),
                 "day" to day, "weather" to weather,
@@ -1133,6 +1260,11 @@ class Game {
         if (!data.crops.containsKey(selectedCrop)) selectedCrop = "rice"
         particles.clear(); tracers.clear(); screenShake = 0.0
         pickups.clear(); nextPickupId = 1; stepTimer = 0.0
+        initContainers()
+        for (v in Json.asList(j["searchedContainers"])) {
+            val cid = (v as? Number)?.toInt() ?: continue
+            containers.firstOrNull { it.id == cid }?.searched = true
+        }
         enemies.reset()
         wildlife.reset()
         metNpcs.clear()

@@ -25,6 +25,10 @@ public:
     double attackTimer = 0.0;
     double hitFlash = 0.0;
     double invuln = 0.0;
+    double dodgeTimer = 0.0;
+    double dodgeCooldown = 0.0;
+    double dodgeDirX = 0.0;
+    double dodgeDirY = 0.0;
 
     double hp = 100.0, maxHp = 100.0;
     double stamina = 100.0, maxStamina = 100.0;
@@ -214,6 +218,8 @@ public:
         attackTimer = std::max(0.0, attackTimer - dt);
         hitFlash = std::max(0.0, hitFlash - dt);
         invuln = std::max(0.0, invuln - dt);
+        dodgeCooldown = std::max(0.0, dodgeCooldown - dt);
+        dodgeTimer = std::max(0.0, dodgeTimer - dt);
         // 疲劳：夜晚/移动缓慢增加
         fatigue = std::min(maxFatigue, fatigue + (isNight ? 0.25 : 0.12) * dt);
         // 辐射：辐射风暴与灰烬荒原

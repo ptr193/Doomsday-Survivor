@@ -421,6 +421,24 @@ int main() {
         int bandBefore = wg.player.countItem("bandage");
         CHECK(wg.quickUse(0));
         CHECK(wg.player.countItem("bandage") == bandBefore - 1);
+
+        // 补给箱搜索 / 换武器 / 翻滚闪避
+        CHECK(!wg.containers.empty());
+        wg.player.x = wg.containers[0].x;
+        wg.player.y = wg.containers[0].y;
+        Interactable nearCont = wg.nearestInteractable();
+        CHECK(nearCont.type == Interactable::Container);
+        wg.interact();
+        CHECK(wg.containers[0].searched);
+        CHECK(!wg.pickups.empty());
+        wg.player.addItem("baseball_bat", 1, wg.data);
+        std::string wBefore = wg.player.equipment["weapon"];
+        wg.cycleWeapon();
+        CHECK(wg.player.equipment["weapon"] != wBefore);
+        wg.player.stamina = 100.0;
+        wg.dodge();
+        CHECK(wg.player.dodgeTimer > 0.0 && wg.player.invuln > 0.0);
+        CHECK(wg.interactShortLabel().size() > 0);
     }
 
     std::cout << "passed=" << gPassed << " failed=" << gFailed << "\n";

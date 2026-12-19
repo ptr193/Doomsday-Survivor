@@ -162,6 +162,26 @@ public:
             }
         }
 
+        // 世界补给箱
+        for (const auto& cont : game.containers) {
+            float cx = static_cast<float>(cont.x);
+            float cy = static_cast<float>(cont.y);
+            if (std::fabs(cx - camX) > r.width / 2 + 70 || std::fabs(cy - camY) > r.height / 2 + 70) continue;
+            if (!cont.searched) {
+                float pulse = 0.5f + std::sin(static_cast<float>(time_) * 3.5f + cont.id) * 0.25f;
+                DrawCircle(static_cast<int>(cx), static_cast<int>(cy), 24.0f + pulse * 5.0f, Color{255, 210, 94, static_cast<unsigned char>(28 + pulse * 28)});
+            }
+            DrawEllipse(static_cast<int>(cx), static_cast<int>(cy + 12), 20, 8, Color{0, 0, 0, 70});
+            DrawRectangleRounded({cx - 17, cy - 12, 34, 26}, 0.12f, 5, cont.searched ? Color{86, 72, 56, 255} : Color{132, 96, 54, 255});
+            DrawRectangleRoundedLinesEx({cx - 17, cy - 12, 34, 26}, 0.12f, 5, 2.0f, Color{58, 42, 26, 255});
+            DrawLineEx({cx - 17, cy - 2}, {cx + 17, cy - 2}, 2.0f, Color{58, 42, 26, 220});
+            DrawRectangle(static_cast<int>(cx - 5), static_cast<int>(cy - 6), 10, 8, cont.searched ? Color{90, 80, 70, 255} : Color{220, 180, 90, 255});
+            if (cont.searched) {
+                DrawLineEx({cx - 7, cy + 4}, {cx - 1, cy + 10}, 2.5f, Color{150, 140, 120, 220});
+                DrawLineEx({cx - 1, cy + 10}, {cx + 9, cy - 2}, 2.5f, Color{150, 140, 120, 220});
+            }
+        }
+
         // 世界拾取物（战利品 / 故事残页）
         for (const auto& pk : game.pickups) {
             float px = static_cast<float>(pk.x);
@@ -251,6 +271,20 @@ public:
         for (const auto& e : game.enemies.enemies) {
             if (std::fabs(e.x - camX) > r.width / 2 + 100 || std::fabs(e.y - camY) > r.height / 2 + 100) continue;
             drawEnemy(e, r);
+        }
+
+        // 当前自动瞄准目标标记
+        if (const EnemyInstance* target = game.nearestEnemyInRange(24.0)) {
+            float tx = static_cast<float>(target->x);
+            float ty = static_cast<float>(target->y);
+            float rr = static_cast<float>(target->radius) + 12.0f;
+            float rot = static_cast<float>(time_) * 1.8f;
+            for (int k = 0; k < 4; ++k) {
+                float a0 = rot + k * 1.5707963f;
+                DrawRing({tx, ty}, rr, rr + 3.0f, a0 * 57.2958f, (a0 + 0.7f) * 57.2958f, 8, Color{255, 120, 70, 220});
+            }
+            DrawLineEx({tx - rr - 8, ty}, {tx - rr - 2, ty}, 2.0f, Color{255, 120, 70, 220});
+            DrawLineEx({tx + rr + 2, ty}, {tx + rr + 8, ty}, 2.0f, Color{255, 120, 70, 220});
         }
 
         // NPC（按地点分散站位 + 任务标记）

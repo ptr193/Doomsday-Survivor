@@ -425,5 +425,23 @@ class CoreTest {
         assertEquals("bandage", game.quickSlotItem(0))
         assertTrue(game.quickUse(0))
         assertEquals(2, game.player.countItem("bandage"))
+
+        // 补给箱搜索 / 换武器 / 翻滚闪避
+        assertTrue(game.containers.isNotEmpty())
+        game.player.x = game.containers[0].x
+        game.player.y = game.containers[0].y
+        val nearCont = game.nearestInteractable()
+        assertEquals(Interactable.CONTAINER, nearCont.type)
+        game.interact()
+        assertTrue(game.containers[0].searched)
+        assertTrue(game.pickups.isNotEmpty())
+        game.player.addItem("baseball_bat", 1, game.data)
+        val wBefore = game.player.equipment["weapon"]
+        game.cycleWeapon()
+        assertTrue(game.player.equipment["weapon"] != wBefore)
+        game.player.stamina = 100.0
+        game.dodge()
+        assertTrue(game.player.dodgeTimer > 0.0 && game.player.invuln > 0.0)
+        assertTrue(game.interactShortLabel().isNotEmpty())
     }
 }

@@ -52,6 +52,13 @@ struct Tracer {
     std::string kind;
 };
 
+struct Container {
+    int id = 0;
+    std::string locationId;
+    double x = 0, y = 0;
+    bool searched = false;
+};
+
 struct Pickup {
     int id = 0;
     std::string kind;       // "item" / "story"
@@ -68,7 +75,7 @@ struct DialogueState {
 };
 
 struct Interactable {
-    enum Type { None, Npc, Node, Location, Rest, Farm, Station };
+    enum Type { None, Npc, Node, Location, Rest, Farm, Station, Container };
     Type type = None;
     std::string id;
     std::string label;
@@ -115,6 +122,9 @@ public:
     std::vector<Pickup> pickups;
     int nextPickupId = 1;
     double stepTimer = 0.0;
+    std::vector<Container> containers;
+    int nextContainerId = 1;
+    double lastMoveX = 1.0, lastMoveY = 0.0;
     std::map<std::string, bool> settings{{"audio", true}, {"haptics", true}};
     uint32_t rng = 1234567;
     std::string assetRoot = "assets";
@@ -269,6 +279,8 @@ public:
         pickups.clear();
         nextPickupId = 1;
         stepTimer = 0.0;
+        lastMoveX = 1.0; lastMoveY = 0.0;
+        initContainers();
         screenShake = 0.0;
         selectedCrop = "rice";
         metNpcs.clear();
@@ -325,11 +337,22 @@ public:
         if (state != GameState::Playing || !panel.empty() || dialogue.active) return;
         playTime += dt;
 
-        // 移动
+        // 移动（含翻滚闪避）
         double speed = 168.0 + player.attr("agility") * 2.0;
         double vx = axisX, vy = axisY;
         bool moving = false;
-        if (std::fabs(axisX) > 0.01f || std::fabs(axisY) > 0.01f) {
+        bool dodging = player.dodgeTimer > 0.0;
+        if (dodging) {
+            vx = player.dodgeDirX;
+            vy = player.dodgeDirY;
+            speed = 430.0;
+            moving = true;
+            player.hasTarget = false;
+            if (stepTimer <= 0.0) {
+                stepTimer = 0.05;
+                addParticle(player.x, player.y + 8.0, "dust");
+            }
+        } else if (std::fabs(axisX) > 0.01f || std::fabs(axisY) > 0.01f) {
             player.hasTarget = false;
             double mag = std::hypot(vx, vy);
             if (mag > 1.0) { vx /= mag; vy /= mag; }
@@ -347,9 +370,13 @@ public:
             }
         }
         if (moving) {
-            if (sprint && player.stamina > 1.0) {
+            if (sprint && !dodging && player.stamina > 1.0) {
                 speed *= 1.5;
                 player.stamina = std::max(0.0, player.stamina - 18.0 * dt);
+            }
+            if (!dodging) {
+                double mag = std::hypot(vx, vy);
+                if (mag > 0.01) { lastMoveX = vx / mag; lastMoveY = vy / mag; }
             }
             player.x = std::clamp(player.x + vx * speed * dt, 20.0, World::WORLD_W - 20.0);
             player.y = std::clamp(player.y + vy * speed * dt, 20.0, World::WORLD_H - 20.0);
@@ -411,6 +438,7 @@ public:
     void onNewDay() {
         day = clock.day();
         world.resetHarvested();
+        for (auto& c : containers) c.searched = false;
         farm.advanceDay(data);
         toast("第 " + std::to_string(day) + " 天开始了（" + clock.season() + "）", "info");
         if (story.continueActive()) {
@@ -544,6 +572,96 @@ public:
     }
 
     // ===== 世界拾取物 / 营地设施 / 任务指引 / 快捷物品栏 =====
+    void initContainers() {
+        containers.clear();
+        nextContainerId = 1;
+        for (const auto& [id, loc] : world.locations) {
+            double bx = loc.x * World::LOC_SCALE;
+            double by = loc.y * World::LOC_SCALE;
+            const double offs[2][2] = {{-104.0, 42.0}, {100.0, -18.0}};
+            for (int k = 0; k < 2; ++k) {
+                Container c;
+                c.id = nextContainerId++;
+                c.locationId = id;
+                c.x = std::clamp(bx + offs[k][0], 30.0, World::WORLD_W - 30.0);
+                c.y = std::clamp(by + offs[k][1], 30.0, World::WORLD_H - 30.0);
+                containers.push_back(c);
+            }
+        }
+    }
+
+    void cycleWeapon() {
+        if (state != GameState::Playing || !panel.empty() || dialogue.active) return;
+        std::string current = player.equipment.count("weapon") ? player.equipment.at("weapon") : "";
+        std::vector<std::string> candidates;
+        for (const auto& e : player.inventory) {
+            auto it = data.items.find(e.id);
+            if (it == data.items.end()) continue;
+            const ItemDef& def = it->second;
+            if (def.type == "weapon" || def.equip_slot == "weapon") {
+                if (std::find(candidates.begin(), candidates.end(), e.id) == candidates.end()) candidates.push_back(e.id);
+            }
+        }
+        if (!candidates.empty()) {
+            std::string next = candidates.front();
+            for (const auto& c : candidates) if (c != current) { next = c; break; }
+            std::string msg = player.equipItem(next, data);
+            toast("切换武器：" + msg, "good");
+        } else if (!current.empty()) {
+            if (player.addItem(current, 1, data)) {
+                player.equipment["weapon"] = "";
+                toast("收起武器：空手", "info");
+            } else {
+                toast("背包已满，无法收起武器", "danger");
+            }
+        } else {
+            toast("没有可切换的武器", "info");
+        }
+    }
+
+    void dodge() {
+        if (state != GameState::Playing || !panel.empty() || dialogue.active) return;
+        if (player.dodgeCooldown > 0.0) return;
+        if (player.stamina < 18.0) { toast("体力不足，无法闪避", "info"); return; }
+        double dx = lastMoveX, dy = lastMoveY;
+        double mag = std::hypot(dx, dy);
+        if (mag < 0.01) { dx = std::cos(player.dir); dy = std::sin(player.dir); }
+        else { dx /= mag; dy /= mag; }
+        player.dodgeDirX = dx; player.dodgeDirY = dy;
+        player.dodgeTimer = 0.28;
+        player.dodgeCooldown = 0.95;
+        player.stamina = std::max(0.0, player.stamina - 18.0);
+        player.invuln = std::max(player.invuln, 0.42);
+        player.hasTarget = false;
+        addParticleBurst(player.x, player.y + 6.0, 6, "dust");
+        screenShake = std::max(screenShake, 0.06);
+    }
+
+    std::string interactShortLabel() const {
+        Interactable near = nearestInteractable();
+        switch (near.type) {
+            case Interactable::Npc: return "交谈";
+            case Interactable::Node: return "采集";
+            case Interactable::Location: return "探索";
+            case Interactable::Rest: return "休息";
+            case Interactable::Farm: return "农田";
+            case Interactable::Station: return "设施";
+            case Interactable::Container: return "搜索";
+            default: return "互动";
+        }
+    }
+
+    const EnemyInstance* nearestEnemyInRange(double extra = 24.0) const {
+        WeaponSpec spec = weaponSpec();
+        double bestD = spec.range + extra;
+        const EnemyInstance* best = nullptr;
+        for (const auto& e : enemies.enemies) {
+            double d = std::hypot(e.x - player.x, e.y - player.y) - e.radius;
+            if (d < bestD) { bestD = d; best = &e; }
+        }
+        return best;
+    }
+
     void spawnPickup(const std::string& kind, const std::string& targetId, int count, double x, double y) {
         Pickup pk;
         pk.id = nextPickupId++;
@@ -695,6 +813,10 @@ public:
             auto pos = npcWorldPos(id);
             consider(Interactable::Npc, id, "交谈：" + npc.name, pos.first, pos.second, 82.0);
         }
+        // 世界补给箱（搜索获得物资）
+        for (const auto& c : containers) {
+            consider(Interactable::Container, std::to_string(c.id), c.searched ? "已搜索的补给箱" : "搜索：补给箱", c.x, c.y, 68.0);
+        }
         // 农田地块（世界内直接互动）
         for (int i = 0; i < static_cast<int>(farm.plots.size()); ++i) {
             const FarmPlot& plot = farm.plots[static_cast<size_t>(i)];
@@ -771,6 +893,29 @@ public:
             restAt(target.id);
         } else if (target.type == Interactable::Location) {
             exploreLocation(target.id);
+        } else if (target.type == Interactable::Container) {
+            int cid = std::atoi(target.id.c_str());
+            Container* cont = nullptr;
+            for (auto& c : containers) if (c.id == cid) { cont = &c; break; }
+            if (!cont) return;
+            if (cont->searched) { toast("这个补给箱已经搜过了", "info"); return; }
+            cont->searched = true;
+            static const char* pool[] = {"food", "water", "bandage", "cloth", "metal", "wood", "materials",
+                                         "ammo_9mm", "arrow", "rare_herbs", "medicine", "electronic"};
+            int drops = 2 + (noise::rand01(rng) < 0.45 ? 1 : 0);
+            for (int k = 0; k < drops; ++k) {
+                std::string itemId = pool[static_cast<size_t>(noise::rand01(rng) * 12) % 12];
+                if (!data.items.count(itemId)) continue;
+                int cnt = (itemId == "ammo_9mm" || itemId == "arrow") ? 4 + static_cast<int>(noise::rand01(rng) * 5) : 1 + static_cast<int>(noise::rand01(rng) * 2);
+                spawnPickup("item", itemId, cnt, cont->x + (noise::rand01(rng) - 0.5) * 46.0, cont->y + (noise::rand01(rng) - 0.5) * 46.0);
+            }
+            if (noise::rand01(rng) < 0.3) {
+                for (const auto& st : story.official) {
+                    if (!story.read.count(st.id)) { spawnPickup("story", st.id, 1, cont->x + 20.0, cont->y - 16.0); break; }
+                }
+            }
+            addParticleBurst(cont->x, cont->y, 8, "warn");
+            toast("搜索补给箱，发现物资（靠近拾取）", "good");
         } else if (target.type == Interactable::Station) {
             if (target.id == "workbench") panel = "crafting";
             else if (target.id == "questboard") panel = "quests";
@@ -1336,6 +1481,8 @@ public:
         j["story"] = sj;
         j["settings"] = settings;
         j["selectedCrop"] = selectedCrop;
+        j["searchedContainers"] = nlohmann::json::array();
+        for (const auto& c : containers) if (c.searched) j["searchedContainers"].push_back(c.id);
         nlohmann::json metArr = nlohmann::json::array();
         for (const auto& m : metNpcs) metArr.push_back(m);
         j["flags"] = {{"labLooted", labLooted}, {"metNpcs", metArr}, {"day", day}, {"weather", weather}};
@@ -1386,6 +1533,14 @@ public:
         pickups.clear();
         nextPickupId = 1;
         stepTimer = 0.0;
+        initContainers();
+        if (j.contains("searchedContainers")) {
+            for (const auto& idv : j["searchedContainers"]) {
+                if (!idv.is_number()) continue;
+                int cid = idv.get<int>();
+                for (auto& c : containers) if (c.id == cid) c.searched = true;
+            }
+        }
         metNpcs.clear();
         if (j.contains("flags")) {
             labLooted = j["flags"].value("labLooted", false);

@@ -164,6 +164,8 @@ int main() {
             else if (IsKeyPressed(KEY_TWO)) game.quickUse(1);
             else if (IsKeyPressed(KEY_THREE)) game.quickUse(2);
             else if (IsKeyPressed(KEY_FOUR)) game.quickUse(3);
+            else if (IsKeyPressed(KEY_R)) game.cycleWeapon();
+            else if (IsKeyPressed(KEY_LEFT_CONTROL) || IsKeyPressed(KEY_RIGHT_CONTROL)) game.dodge();
         }
         if (game.state == GameState::Title) {
             if (IsKeyPressed(KEY_ESCAPE) && ui.isModalOpen()) ui.closePanel();
